@@ -1,3 +1,9 @@
+> **Fold Keyboard: a personal fork of [Dictate Keyboard](https://github.com/DevEmperor/DictateKeyboard)**
+> by DevEmperor, itself a fork of [FlorisBoard](https://github.com/florisboard/florisboard). It is not affiliated with
+> either project. The goal is on-device LLM correction and prediction for mixed English, German and Spanish, and a good
+> split keyboard on foldables. Please report problems with this fork [here](https://github.com/boergens/DictateKeyboard/issues), not to the original author.
+> The original README follows; its Play Store link and Dictate Cloud belong to the original app.
+
 <div align="center">
 
 <img src="img/Icon_512x512_2_round.png" alt="Dictate Keyboard logo" width="120">

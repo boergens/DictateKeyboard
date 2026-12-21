@@ -68,7 +68,8 @@ configure<ApplicationExtension> {
     }
 
     defaultConfig {
-        applicationId = "net.devemperor.dictate"
+        // Not Dictate's own id, so that the fork installs next to it and never poses as it.
+        applicationId = "io.github.boergens.keyboard"
         minSdk = projectMinSdk.toInt()
         targetSdk = projectTargetSdk.toInt()
         versionCode = projectVersionCode.toInt()
