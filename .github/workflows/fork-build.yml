@@ -107,7 +107,10 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          mkdir -p "$ANDROID_AVD_HOME"
+          # adb is installed on the runner but not on its path, and wants a folder for its key.
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          mkdir -p "$ANDROID_AVD_HOME" "$HOME/.android"
+          "$ANDROID_HOME/platform-tools/adb" start-server
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$sdk/sdkmanager" --install emulator "$IMAGE" > /dev/null
           echo no | "$sdk/avdmanager" create avd --name fold --package "$IMAGE" --device pixel_7
