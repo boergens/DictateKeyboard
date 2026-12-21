@@ -103,7 +103,10 @@ jobs:
         with:
           name: native
           path: app
-      - name: Start the emulator while the app is being built
+      - run: ./gradlew --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
+      # Not while the app is being built: starved of the processor, Android decides that its own system
+      # process hangs, and says so in a dialog on top of everything.
+      - name: Start the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -118,10 +121,10 @@ jobs:
             -gpu swiftshader_indirect -memory 4096 -cores 2 > emulator.log 2>&1 &
           sleep 10
           kill -0 $! || { cat emulator.log; exit 1; }
-      - run: ./gradlew --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Wait for the emulator
         run: |
           timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          adb shell settings put global hide_error_dialogs 1
           for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
             adb shell settings put global $scale 0
           done
