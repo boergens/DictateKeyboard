@@ -1,0 +1,179 @@
+package dev.patrickgold.florisboard
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.WindowInsets
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.patrickgold.florisboard.ime.text.key.KeyCode
+import dev.patrickgold.florisboard.ime.text.keyboard.TextKey
+import dev.patrickgold.florisboard.ime.text.keyboard.TextKeyboard
+import dev.patrickgold.florisboard.ime.window.ImeWindowProps
+import dev.patrickgold.florisboard.testing.TypingTestActivity
+import java.io.File
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * The split keyboard on the two screens of a book-style foldable, with real touches on the real
+ * keyboard. The geometry itself is covered by TextKeyboardSplitTest; this covers what only a device
+ * shows: that the keys can be hit where they are drawn, and that folding the phone brings back a whole
+ * keyboard and unfolding it the split one.
+ *
+ * The screens are set with `wm size`, so any emulator will do. Screenshots of each step are left in the
+ * app's external files folder for whoever wants to look.
+ */
+@RunWith(AndroidJUnit4::class)
+class FoldableSplitKeyboardTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val keyboardManager by context.keyboardManager()
+    private lateinit var activity: TypingTestActivity
+
+    private val controller get() = checkNotNull(FlorisImeService.windowControllerOrNull()) { "The keyboard is not running" }
+    private val keyboard get() = keyboardManager.activeEvaluator.value.keyboard as TextKeyboard
+
+    @Before
+    fun openKeyboard() {
+        setScreen(INNER_SCREEN)
+        val ime = "${context.packageName}/dev.patrickgold.florisboard.FlorisImeService"
+        shell("ime enable $ime")
+        shell("ime set $ime")
+        activity = instrumentation.startActivitySync(
+            Intent(context, TypingTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as TypingTestActivity
+        waitFor("the keyboard to show") {
+            FlorisImeService.windowControllerOrNull()?.activeWindowInsets?.value != null && keysAreLaidOut()
+        }
+    }
+
+    @After
+    fun resetScreen() {
+        activity.finish()
+        shell("wm size reset")
+        shell("wm density reset")
+    }
+
+    @Test
+    fun splitsUnfoldedAndTypesOnBothHalves() {
+        setSplit(true)
+        screenshot("unfolded-split")
+
+        val gap = controller.activeWindowSpec.value.splitGap
+        assertTrue("No gap on the unfolded screen: $gap", gap >= 64.dp)
+        assertEquals("Each thumb needs a space bar", 2, spaceBars().size)
+
+        type("quit")
+        tap(spaceBars().first())
+        type("jump")
+        tap(spaceBars().last())
+        type("we")
+        waitFor("the text, which is now \"${text()}\"") { text() == "quit jump we" }
+        screenshot("unfolded-typed")
+    }
+
+    @Test
+    fun foldingBringsBackAWholeKeyboardAndUnfoldingTheSplitOne() {
+        setSplit(true)
+
+        setScreen(COVER_SCREEN)
+        waitFor("a whole keyboard on the cover screen") { spaceBars().size == 1 && keysAreLaidOut() }
+        assertEquals(0.dp, controller.activeWindowSpec.value.splitGap)
+        type("folded")
+        waitFor("the text on the cover screen") { text() == "folded" }
+        screenshot("folded")
+
+        setScreen(INNER_SCREEN)
+        waitFor("the split keyboard to come back") { spaceBars().size == 2 && keysAreLaidOut() }
+        screenshot("unfolded-again")
+    }
+
+    private fun setSplit(split: Boolean) {
+        if ((spaceBars().size == 2) != split) {
+            instrumentation.runOnMainSync { controller.actions.toggleSplitLayout() }
+        }
+        waitFor("split = $split") { (spaceBars().size == 2) == split && keysAreLaidOut() }
+    }
+
+    private fun keys(): List<TextKey> = keyboard.keys().asSequence().toList()
+
+    private fun spaceBars() = keys().filter { it.computedData.code == KeyCode.SPACE }
+
+    private fun keysAreLaidOut() = keys().let { keys -> keys.size > 20 && keys.all { it.visibleBounds.width > 0f } }
+
+    private fun type(word: String) = word.forEach { char -> tap(keys().first { it.computedData.code == char.code }) }
+
+    /** Presses a key in the middle, at the place on the screen where it is drawn. */
+    private fun tap(key: TextKey) {
+        val window = checkNotNull(controller.activeWindowInsets.value).boundsPx
+        val density = context.resources.displayMetrics.density
+        // The keys end where the window does, minus the navigation bar and the keyboard's own padding.
+        val navigationBar = activity.window.decorView.rootWindowInsets
+            .getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom
+        val props = controller.activeWindowSpec.value.props as ImeWindowProps.Fixed
+        val padding = props.paddingBottom.value.coerceAtLeast(0f) * density
+        val keyboardTop = window.bottom - navigationBar - padding - keys().maxOf { it.visibleBounds.bottom }
+        val x = window.left + props.paddingLeft.value.coerceAtLeast(0f) * density + key.visibleBounds.center.x
+        val y = keyboardTop + key.visibleBounds.center.y
+
+        val down = SystemClock.uptimeMillis()
+        for ((action, time) in listOf(MotionEvent.ACTION_DOWN to down, MotionEvent.ACTION_UP to down + 40)) {
+            val event = MotionEvent.obtain(down, time, action, x, y, 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+            assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true))
+            event.recycle()
+        }
+        SystemClock.sleep(80)
+    }
+
+    private fun text(): String {
+        var text = ""
+        instrumentation.runOnMainSync { text = activity.field.text.toString() }
+        return text
+    }
+
+    private fun setScreen(screen: Screen) {
+        shell("wm density ${screen.dpi}")
+        shell("wm size ${screen.width}x${screen.height}")
+        SystemClock.sleep(2500)
+    }
+
+    private fun screenshot(name: String) {
+        SystemClock.sleep(500)
+        val folder = File(context.getExternalFilesDir(null), "screenshots").apply { mkdirs() }
+        File(folder, "$name.png").outputStream().use {
+            instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+
+    private fun shell(command: String) {
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+            .use { it.readBytes() }
+    }
+
+    private fun waitFor(what: String, condition: () -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + 20_000
+        while (!runCatching(condition).getOrDefault(false)) {
+            if (SystemClock.uptimeMillis() > deadline) {
+                screenshot("failed")
+                throw AssertionError("Waited in vain for $what")
+            }
+            SystemClock.sleep(100)
+        }
+    }
+
+    private data class Screen(val width: Int, val height: Int, val dpi: Int)
+
+    private companion object {
+        // A Galaxy Z Fold: the square-ish inner screen and the tall, narrow one outside.
+        val INNER_SCREEN = Screen(1968, 2184, 420)
+        val COVER_SCREEN = Screen(1080, 2520, 420)
+    }
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- An empty page with one text field, for the device tests to type into. Debug builds only. -->
+        <activity
+            android:name="dev.patrickgold.florisboard.testing.TypingTestActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
+            android:exported="false"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize"/>
+    </application>
+</manifest>

@@ -1,0 +1,25 @@
+package dev.patrickgold.florisboard.testing
+
+import android.app.Activity
+import android.os.Bundle
+import android.text.InputType
+import android.view.Gravity
+import android.widget.EditText
+
+/** An empty page with one multi-line text field, so device tests have something to type into. */
+class TypingTestActivity : Activity() {
+    lateinit var field: EditText
+        private set
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        field = EditText(this).apply {
+            gravity = Gravity.TOP
+            // No capital at the start: the tests compare what was typed letter by letter.
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            setPadding(48, 200, 48, 48)
+        }
+        setContentView(field)
+        field.requestFocus()
+    }
+}
