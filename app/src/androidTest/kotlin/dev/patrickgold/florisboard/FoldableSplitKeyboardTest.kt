@@ -37,6 +37,7 @@ class FoldableSplitKeyboardTest {
     private val context = instrumentation.targetContext
     private val keyboardManager by context.keyboardManager()
     private lateinit var activity: TypingTestActivity
+    private var screen = INNER_SCREEN
 
     private val controller get() = checkNotNull(FlorisImeService.windowControllerOrNull()) { "The keyboard is not running" }
     private val keyboard get() = keyboardManager.activeEvaluator.value.keyboard as TextKeyboard
@@ -53,7 +54,7 @@ class FoldableSplitKeyboardTest {
             Intent(context, TypingTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as TypingTestActivity
         waitFor("the keyboard to show") {
-            FlorisImeService.windowControllerOrNull()?.activeWindowInsets?.value != null && keysAreLaidOut()
+            FlorisImeService.windowControllerOrNull() != null && keysAreLaidOut()
         }
     }
 
@@ -110,7 +111,16 @@ class FoldableSplitKeyboardTest {
 
     private fun spaceBars() = keys().filter { it.computedData.code == KeyCode.SPACE }
 
-    private fun keysAreLaidOut() = keys().mapTo(HashSet()) { it.computedData.code }.containsAll(('a'..'z').map { it.code })
+    /**
+     * Whether every letter has its place on the screen as it is now. The keyboard without a split is kept from
+     * the last time it was shown, so right after folding it still has the places it had on the other screen.
+     */
+    private fun keysAreLaidOut(): Boolean {
+        val window = controller.activeWindowInsets.value?.boundsPx ?: return false
+        val letters = ('a'..'z').map { it.code }
+        return window.width == screen.width && keys().mapTo(HashSet()) { it.computedData.code }.containsAll(letters) &&
+            keys().maxOf { it.visibleBounds.right } in window.width * 0.95f..window.width.toFloat()
+    }
 
     private fun type(word: String) = word.forEach { char -> tap(keys().first { it.computedData.code == char.code }) }
 
@@ -143,6 +153,7 @@ class FoldableSplitKeyboardTest {
     }
 
     private fun setScreen(screen: Screen) {
+        this.screen = screen
         shell("wm density ${screen.dpi}")
         shell("wm size ${screen.width}x${screen.height}")
         SystemClock.sleep(2500)
