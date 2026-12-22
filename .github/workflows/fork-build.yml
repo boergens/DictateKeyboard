@@ -74,7 +74,15 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
-          cache: gradle
+      # One for each job: they need different libraries, and a shared one only ever holds those of the job that
+      # finishes first. The others then fetch theirs on every run, until the server has had enough (429).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-test-${{ matrix.name }}-${{ hashFiles('**/*.gradle.kts', 'gradle/**') }}
+          restore-keys: gradle-test-${{ matrix.name }}-
       - uses: actions/download-artifact@v4
         with:
           name: native
@@ -101,7 +109,15 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
-          cache: gradle
+      # One for each job: they need different libraries, and a shared one only ever holds those of the job that
+      # finishes first. The others then fetch theirs on every run, until the server has had enough (429).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-foldable-${{ hashFiles('**/*.gradle.kts', 'gradle/**') }}
+          restore-keys: gradle-foldable-
       - uses: actions/download-artifact@v4
         with:
           name: native
@@ -178,7 +194,15 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
-          cache: gradle
+      # One for each job: they need different libraries, and a shared one only ever holds those of the job that
+      # finishes first. The others then fetch theirs on every run, until the server has had enough (429).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-release-${{ hashFiles('**/*.gradle.kts', 'gradle/**') }}
+          restore-keys: gradle-release-
       - uses: actions/download-artifact@v4
         with:
           name: native
