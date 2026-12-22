@@ -77,19 +77,19 @@ object Benchmark {
             try {
                 for (model in models) {
                     val path = LanguageModels.file(app, model).path
+                    // The Hexagon first, since whether it works at all is what one waits for.
+                    val npu = BenchmarkConfig(model.displayName, path, Processor.NPU)
+                    if (hexagon && measure(app, npu).error == null) {
+                        for (mode in listOf("burst", "balanced")) {
+                            measure(app, npu.copy(powerMode = mode, typingSeconds = TYPING_SECONDS))
+                        }
+                    } else if (hexagon) {
+                        _state.update { it.copy(step = it.step + NPU_STEPS - 1) }
+                    }
                     // The GPU is left out: on the first phone it was no faster and took half a minute to load.
                     val cpu = BenchmarkConfig(model.displayName, path, Processor.CPU, threads = 4)
                     measure(app, cpu)
                     measure(app, cpu.copy(typingSeconds = TYPING_SECONDS))
-                    if (!hexagon) continue
-                    val npu = BenchmarkConfig(model.displayName, path, Processor.NPU)
-                    if (measure(app, npu).error == null) {
-                        for (mode in listOf("burst", "balanced")) {
-                            measure(app, npu.copy(powerMode = mode, typingSeconds = TYPING_SECONDS))
-                        }
-                    } else {
-                        _state.update { it.copy(step = it.step + NPU_STEPS - 1) }
-                    }
                 }
             } finally {
                 _state.update { it.copy(running = null) }

@@ -57,9 +57,9 @@ std::string complaints, placement;
 
 void log(ggml_log_level level, const char * text, void *) {
     const std::string line(text);
-    if (level == GGML_LOG_LEVEL_ERROR || level == GGML_LOG_LEVEL_WARN) {
+    if (level == GGML_LOG_LEVEL_ERROR || level == GGML_LOG_LEVEL_WARN || line.find("ggml-hex") == 0) {
         complaints += line;
-        if (complaints.size() > 700) complaints.erase(0, complaints.size() - 700);
+        if (complaints.size() > 1200) complaints.erase(0, complaints.size() - 1200);
     }
     if (line.find("offloaded ") != std::string::npos || line.find("Hexagon Arch") != std::string::npos
         || line.find("model buffer size") != std::string::npos) {
@@ -106,8 +106,20 @@ R guarded(JNIEnv * env, R otherwise, F && work) {
 constexpr int GPU = 1, NPU = 2;
 ggml_backend_dev_t accelerator = nullptr;
 
-ggml_backend_dev_t loadAccelerator(const char * library, const char * problem) {
-    ggml_backend_reg_t registry = ggml_backend_load(library);
+// [entry] is for a library that was not built to be loaded by ggml, as is the case with the Hexagon's in
+// llama.cpp's releases: it has no ggml_backend_init, but offers the same thing under a name of its own.
+ggml_backend_dev_t loadAccelerator(const char * library, const char * entry, const char * problem) {
+    ggml_backend_reg_t registry = nullptr;
+    if (entry == nullptr) {
+        registry = ggml_backend_load(library);
+    } else {
+        void * handle = dlopen(library, RTLD_NOW | RTLD_LOCAL);
+        if (handle == nullptr) throw std::runtime_error(std::string(problem) + ": " + dlerror());
+        const auto start = reinterpret_cast<ggml_backend_reg_t (*)()>(dlsym(handle, entry));
+        if (start == nullptr) throw std::runtime_error(std::string(problem) + ": " + library + " has no " + entry);
+        registry = start();
+        if (registry != nullptr) ggml_backend_register(registry);
+    }
     if (registry == nullptr || ggml_backend_reg_dev_count(registry) == 0) throw std::runtime_error(problem);
     return ggml_backend_reg_dev_get(registry, 0);
 }
@@ -127,13 +139,13 @@ JNI(jbyteArray, start)(JNIEnv * env, jclass, jint processor, jbyteArray cache, j
         std::string info = loadCpu();
         if (processor == GPU) {
             setenv("GGML_OPENCL_KERNEL_CACHE_DIR", fromBytes(env, cache).c_str(), 1);
-            accelerator = loadAccelerator("libggml-opencl.so", "this phone offers apps no OpenCL that llama.cpp supports");
+            accelerator = loadAccelerator("libggml-opencl.so", nullptr, "this phone offers apps no OpenCL that llama.cpp supports");
         } else if (processor == NPU) {
             setenv("ADSP_LIBRARY_PATH", fromBytes(env, libraries).c_str(), 1);
             setenv("GGML_HEXAGON_POWER_MODE", fromBytes(env, power).c_str(), 1);
             // With it Qwen3.5 answers nonsense: https://github.com/ggml-org/llama.cpp/issues/32994
             setenv("GGML_HEXAGON_HOSTBUF", "0", 1);
-            accelerator = loadAccelerator("libggml-hexagon.so", "the Hexagon cannot be used by this app");
+            accelerator = loadAccelerator("libggml-hexagon.so", "ggml_backend_hexagon_reg", "the Hexagon cannot be used by this app");
         }
         if (accelerator != nullptr) {
             info += std::string("; ") + ggml_backend_dev_name(accelerator) + " " + ggml_backend_dev_description(accelerator);
