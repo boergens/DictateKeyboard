@@ -342,30 +342,35 @@ class NlpManager(context: Context) {
         val reqTime = SystemClock.uptimeMillis()
         val word = content.composingText.toString()
         suggestJob?.cancel()
+        val assisted = languageModelMayHelp()
+        // Before anything is computed, so that a space right behind this letter knows there is a question.
+        val case = languageModel.expect(word, assisted)
         suggestJob = scope.launch {
-            val computed = computeSuggestions(subtype, content)
             val latin = getSuggestionProvider(subtype) as? LatinLanguageProvider
-            val assisted = latin != null && languageModelMayHelp()
-            val candidates = if (assisted) languageModel.withForecast(content, computed, latin!!) else computed
+            if (case != null && latin != null) {
+                launch { languageModel.prepare(case, content, latin.candidatePoolFor(word, subtype), latin) }
+            }
+            val computed = computeSuggestions(subtype, content)
+            val candidates = if (assisted && latin != null) languageModel.withForecast(content, computed, latin) else computed
             internalSuggestionsGuard.withLock {
                 if (internalSuggestions.first < reqTime) {
                     suggestionsWord = word
                     internalSuggestions = reqTime to candidates
                 }
             }
-            if (!assisted) return@launch
+            if (!assisted || latin == null) return@launch
             // The engine's answer stands in the strip. What follows takes its time, and is dropped by the
             // next keystroke like everything else in this job.
             val better = when {
-                word.isNotEmpty() -> languageModel.consider(content, latin!!.candidatePoolFor(word, subtype), candidates, latin)
+                case != null -> languageModel.consider(case, candidates, latin)
                 !prefs.suggestion.nextWordPrediction.get() -> null
                 !LatinLanguageProvider.isAtPredictionPoint(content.textBeforeSelection, content.phantomSpacePending) -> null
-                else -> languageModel.predict(content, candidates, latin!!)
+                else -> languageModel.predict(content, candidates, latin)
             } ?: return@launch
             internalSuggestionsGuard.withLock {
                 if (internalSuggestions.first == reqTime) internalSuggestions = reqTime to better
             }
-        }
+        }.apply { invokeOnCompletion { case?.close() } }
     }
 
     /** The language model that improves on the engine's suggestions while it is loaded. */

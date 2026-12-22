@@ -59,10 +59,17 @@ class LanguageModelTypingTest : TypingTest() {
 
     @Test
     fun correctsAWordAndGivesItBack() {
-        for (word in listOf("once", "upon", "a", "timr")) {
+        for (word in listOf("once", "upon", "a")) {
             type(word)
             tap(spaceBars().first())
         }
+        type("timr")
+        // An emulator takes many times as long as a phone to look words up, and a space does not wait for ever.
+        waitFor("the correction in the strip, which is ${offers()}") {
+            LanguageModelClient.statistics.value.judged > 0 &&
+                nlpManager.activeCandidates.any { it.text.toString() == "time" && it.isEligibleForAutoCommit }
+        }
+        tap(spaceBars().first())
         waitFor("the correction in \"${text()}\"") { text() == "once upon a time " }
         assertTrue("The model was not asked", LanguageModelClient.statistics.value.judged > 0)
         screenshot("model-corrected")

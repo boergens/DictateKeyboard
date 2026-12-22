@@ -2,6 +2,9 @@ package dev.patrickgold.florisboard.ime.nlp.llm
 
 import android.content.Context
 import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
+import dev.patrickgold.florisboard.BuildConfig
 import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import dev.patrickgold.florisboard.ime.editor.EditorContent
 import dev.patrickgold.florisboard.ime.nlp.SuggestionCandidate
@@ -10,6 +13,7 @@ import dev.patrickgold.florisboard.ime.nlp.WordSuggestionCandidate
 import dev.patrickgold.florisboard.ime.nlp.latin.AutoCorrectStrength
 import dev.patrickgold.florisboard.ime.nlp.latin.CandidatePool
 import java.util.Locale
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -25,14 +29,15 @@ import kotlinx.coroutines.withTimeoutOrNull
  *    the completions of a word that has been begun ([predict], [withForecast]);
  *  - which of the words that a typed one may have been meant to be fits the sentence ([consider], [decide]).
  *
- * One word is under consideration at a time. Its [Question] is put together when the last letter arrives,
- * but asked only once the typing pauses or the word ends, for the half-typed words in between are none.
+ * One word is under consideration at a time, the [Case]. Its [Question] is put together as soon as the last
+ * letter arrives, but asked only once the typing pauses or the word ends, for the half-typed words in
+ * between are none.
  */
 class LanguageModelAssistant(private val context: Context) {
     /** What the model says about the word that just ended. No [replacement] means that it stays as it is. */
     class Decision(val replacement: SuggestionCandidate?)
 
-    private class Question(
+    internal class Question(
         val word: String,
         val context: String,
         val pool: CandidatePool.Pool,
@@ -46,12 +51,27 @@ class LanguageModelAssistant(private val context: Context) {
             ?: LanguageModelClient.judge(context, pool.words, pool.evidence, WEIGHT, pool.typed).also { answer = it }
     }
 
+    /**
+     * The word being typed, from the very keystroke on: a space may follow so quickly that its question is
+     * still being put together, and has to know that there will be one. None at all means it needs no judge.
+     */
+    class Case internal constructor(internal val word: String) {
+        private val question = CompletableDeferred<Question?>()
+
+        internal fun open(question: Question?) { this.question.complete(question) }
+
+        /** Nothing more will come of it. To be called in any case, or a space would wait in vain. */
+        fun close() { question.complete(null) }
+
+        internal suspend fun question(): Question? = question.await()
+    }
+
     private class Forecast(val context: String, val words: List<String>)
 
     private val prefs by FlorisPreferenceStore
     private val window = ContextWindow()
 
-    @Volatile private var question: Question? = null
+    @Volatile private var case: Case? = null
     @Volatile private var forecast: Forecast? = null
 
     val isReady: Boolean get() = LanguageModelClient.isReady
@@ -68,7 +88,7 @@ class LanguageModelAssistant(private val context: Context) {
 
     /** Kept for a while, because one keyboard is often followed by another, and then given back. */
     fun onKeyboardHidden() {
-        question = null
+        case = null
         forecast = null
         LanguageModelClient.detach(KEEP_MILLIS)
     }
@@ -77,7 +97,6 @@ class LanguageModelAssistant(private val context: Context) {
 
     /** The engine's guesses [baseline] behind those of the model, or null if it has none. */
     suspend fun predict(content: EditorContent, baseline: List<SuggestionCandidate>, provider: SuggestionProvider): List<SuggestionCandidate>? {
-        question = null
         val text = window.of(content.textBeforeSelection)
         val words = LanguageModelClient.predict(text, FORECAST_SIZE)
         if (words.isEmpty()) return null
@@ -106,17 +125,18 @@ class LanguageModelAssistant(private val context: Context) {
 
     // --- The word being typed --------------------------------------------------------------------------
 
-    /**
-     * Puts the word being typed up for judgement and, once the typing pauses, returns [baseline] rearranged by
-     * the verdict; null if it is to stay as it is.
-     */
-    internal suspend fun consider(
-        content: EditorContent, pool: CandidatePool.Pool?, baseline: List<SuggestionCandidate>, provider: SuggestionProvider,
-    ): List<SuggestionCandidate>? {
-        val word = content.composingText
-        val next = pool?.let { Question(word, window.of(content.textBeforeSelection.removeSuffix(word)), it, provider) }
-        question = next
-        if (next == null) return null
+    /** [word] stands in the text as of this keystroke; null if there is none, or [mayHelp] is not given. */
+    fun expect(word: String, mayHelp: Boolean): Case? =
+        (if (mayHelp && word.isNotEmpty()) Case(word) else null).also { case = it }
+
+    /** Completes [case] with what the word may have been meant to be, [pool], if that is a question at all. */
+    internal fun prepare(case: Case, content: EditorContent, pool: CandidatePool.Pool?, provider: SuggestionProvider) =
+        case.open(pool?.let { Question(case.word, window.of(content.textBeforeSelection.removeSuffix(case.word)), it, provider) })
+
+    /** Waits until the typing pauses and returns [baseline] rearranged by the verdict; null if it is to stay as it is. */
+    suspend fun consider(case: Case, baseline: List<SuggestionCandidate>, provider: SuggestionProvider): List<SuggestionCandidate>? {
+        val word = case.word
+        val next = case.question() ?: return null
         delay(PAUSE_MILLIS)
         val verdict = LanguageModelClient.verdictOf(next.ask().await()) ?: return null
         val rest = baseline.map { if (it is WordSuggestionCandidate) it.copy(isEligibleForAutoCommit = false) else it }
@@ -131,17 +151,26 @@ class LanguageModelAssistant(private val context: Context) {
      * nobody doubts there is nothing to wait for.
      */
     fun decide(word: String): Decision? {
-        val asked = question?.takeIf { it.word == word } ?: return null
-        question = null
+        val current = case?.takeIf { it.word == word } ?: return null
+        case = null
         if (!isReady || !prefs.suggestion.autoCorrect.get()) return null
+        val started = SystemClock.uptimeMillis()
+        var asked: Question? = null
         val verdict = runBlocking {
-            withTimeoutOrNull(WAIT_MILLIS) { LanguageModelClient.verdictOf(asked.ask().await()) }
+            withTimeoutOrNull(WAIT_MILLIS) {
+                asked = current.question()
+                asked?.let { LanguageModelClient.verdictOf(it.ask().await()) ?: NONE } ?: NOT_ASKED
+            }
         }
-        if (verdict == null) {
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "$word: ${verdict?.let { v -> asked?.pool?.words?.getOrNull(v.best) + " " + v.lead } ?: "too late"} after ${SystemClock.uptimeMillis() - started} ms")
+        }
+        if (verdict == NOT_ASKED) return null
+        if (verdict == null || verdict == NONE) {
             LanguageModelClient.countTooLate()
             return null
         }
-        val replacement = replacement(asked, verdict).takeIf { it.isEligibleForAutoCommit } ?: return Decision(null)
+        val replacement = replacement(asked!!, verdict).takeIf { it.isEligibleForAutoCommit } ?: return Decision(null)
         LanguageModelClient.countCorrection()
         return Decision(replacement)
     }
@@ -168,6 +197,12 @@ class LanguageModelAssistant(private val context: Context) {
     }
 
     companion object {
+        private const val TAG = "LanguageModelAssistant"
+
+        /** The word needed no judge, and there was no answer. */
+        private val NOT_ASKED = LanguageModelClient.Verdict(-1, 0f)
+        private val NONE = LanguageModelClient.Verdict(-2, 0f)
+
         /** What the model's opinion counts against that of the fingers (tools/llm-eval). */
         const val WEIGHT = 0.6f
 
