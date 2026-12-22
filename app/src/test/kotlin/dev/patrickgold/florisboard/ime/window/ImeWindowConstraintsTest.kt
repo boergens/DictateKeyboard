@@ -81,6 +81,12 @@ class ImeWindowConstraintsTest : FunSpec({
             screen(2520, 1080).formFactor.typeGuess shouldBe ImeFormFactor.Type.PHONE_LANDSCAPE
         }
 
+        test("has a keyboard of the same height on both screens") {
+            val inside = ImeWindowConstraints.of(screen(1968, 2184), ImeWindowMode.Fixed.NORMAL)
+            val outside = ImeWindowConstraints.of(screen(1080, 2520), ImeWindowMode.Fixed.NORMAL)
+            inside.defKeyboardHeight shouldBe outside.defKeyboardHeight
+        }
+
         test("leaves a gap between the thumbs when it is split") {
             val constraints = ImeWindowConstraints.of(screen(1968, 2184), ImeWindowMode.Fixed.THUMBS)
             constraints.defSplitGap.shouldBeGreaterThan(140.dp)
