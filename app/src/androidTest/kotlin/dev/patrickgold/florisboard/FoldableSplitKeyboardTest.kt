@@ -105,11 +105,12 @@ class FoldableSplitKeyboardTest {
         waitFor("split = $split") { (spaceBars().size == 2) == split && keysAreLaidOut() }
     }
 
-    private fun keys(): List<TextKey> = keyboard.keys().asSequence().toList()
+    /** The keys on the screen. A layout also holds keys that are hidden in this field, and those have no width. */
+    private fun keys(): List<TextKey> = keyboard.keys().asSequence().filter { it.visibleBounds.width > 0f }.toList()
 
     private fun spaceBars() = keys().filter { it.computedData.code == KeyCode.SPACE }
 
-    private fun keysAreLaidOut() = keys().let { keys -> keys.size > 20 && keys.all { it.visibleBounds.width > 0f } }
+    private fun keysAreLaidOut() = keys().mapTo(HashSet()) { it.computedData.code }.containsAll(('a'..'z').map { it.code })
 
     private fun type(word: String) = word.forEach { char -> tap(keys().first { it.computedData.code == char.code }) }
 
