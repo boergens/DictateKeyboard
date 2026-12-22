@@ -1,5 +1,6 @@
 package dev.patrickgold.florisboard.ime.nlp.llm
 
+import android.app.ActivityManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -83,6 +84,8 @@ class BenchmarkService : Service() {
             config.processor.ordinal, kernels.path.toByteArray(),
             applicationInfo.nativeLibraryDir.toByteArray(), config.powerMode.toByteArray(),
         ).toString(Charsets.UTF_8)
+        val availableBefore = availableMb()
+        var leastAvailable = availableBefore
         val loadStart = SystemClock.elapsedRealtimeNanos()
         val model = LanguageModelNative.load(
             config.path.toByteArray(), config.threads, LanguageModels.HINT.toByteArray(),
@@ -125,7 +128,10 @@ class BenchmarkService : Service() {
                 } else {
                     onProgress(typed, words.size)
                 }
-                if (typed % 20 == 0) peakMemory = maxOf(peakMemory, memoryMb())
+                if (typed % 20 == 0) {
+                    peakMemory = maxOf(peakMemory, memoryMb())
+                    leastAvailable = minOf(leastAvailable, availableMb())
+                }
             }
             val typing = power?.finish()
             val typedSeconds = ((SystemClock.elapsedRealtime() - started) / 1000).toInt()
@@ -148,6 +154,8 @@ class BenchmarkService : Service() {
                 predicted = predicted,
                 placement = LanguageModelNative.placement().toString(Charsets.UTF_8),
                 memoryMb = maxOf(peakMemory, memoryMb()),
+                phoneMemoryUsedMb = availableBefore - leastAvailable,
+                phoneMemoryLeftMb = leastAvailable,
                 batteryStartC = startTemperature,
                 batteryEndC = endTemperature,
                 headroomEnd = battery.thermalHeadroom(),
@@ -171,6 +179,10 @@ class BenchmarkService : Service() {
     }
 
     private fun millisSince(start: Long) = (SystemClock.elapsedRealtimeNanos() - start) / 1e6
+
+    private fun availableMb(): Int = ActivityManager.MemoryInfo().also {
+        getSystemService(ActivityManager::class.java).getMemoryInfo(it)
+    }.let { (it.availMem / 1_048_576).toInt() }
 
     private fun memoryMb(): Int = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss / 1024
 

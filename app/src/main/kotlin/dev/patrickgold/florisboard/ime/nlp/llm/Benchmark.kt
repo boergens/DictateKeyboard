@@ -14,6 +14,7 @@ import android.os.Message
 import android.os.Messenger
 import android.os.RemoteException
 import dev.patrickgold.florisboard.BuildConfig
+import dev.patrickgold.florisboard.dictate.provider.LocalModelSpec
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -65,10 +66,10 @@ object Benchmark {
         _state.update { if (it.report == null) it.copy(report = report) else it }
     }
 
-    fun start(context: Context) {
+    fun start(context: Context, chosen: List<LocalModelSpec>) {
         if (job?.isActive == true) return
         val app = context.applicationContext
-        val models = LanguageModels.all.filter { LanguageModels.isInstalled(app, it) }
+        val models = chosen.filter { LanguageModels.isInstalled(app, it) }
         if (models.isEmpty()) return
         val hexagon = hasHexagon(app)
         val steps = models.size * (CPU_STEPS + if (hexagon) NPU_STEPS else 0)

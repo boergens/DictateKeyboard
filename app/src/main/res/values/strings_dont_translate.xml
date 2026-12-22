@@ -58,7 +58,10 @@
     <string name="llm_benchmark__model_download" translatable="false">Tap to download ({size})</string>
     <string name="llm_benchmark__model_loading" translatable="false">{percent} % of {size}, tap to cancel</string>
     <string name="llm_benchmark__model_failed" translatable="false">Download failed: {error}. Tap to try again.</string>
-    <string name="llm_benchmark__model_installed" translatable="false">Ready ({size}). Tap to delete.</string>
+    <string name="llm_benchmark__model_chosen" translatable="false">Will be tested ({size}). Tap to leave it out.</string>
+    <string name="llm_benchmark__model_left_out" translatable="false">Left out ({size}). Tap to test it.</string>
+    <string name="llm_benchmark__model_delete" translatable="false">Delete {name}</string>
+    <string name="llm_benchmark__model_delete_message" translatable="false">Testing it again would mean downloading {size}.</string>
     <string name="llm_benchmark__start" translatable="false">Start the benchmark</string>
     <string name="llm_benchmark__stop" translatable="false">Stop</string>
     <string name="llm_benchmark__advice" translatable="false">Takes about 4 minutes per model, or 10 where the Hexagon is tested as well. For a true battery reading, unplug the phone, keep this screen open and leave it alone until it is done.</string>
@@ -66,7 +69,7 @@
     <string name="llm_benchmark__running_typing" translatable="false">{step} of {steps}: typing with {model} on {processor} to measure heat and battery</string>
     <string name="llm_benchmark__results" translatable="false">Results</string>
     <string name="llm_benchmark__result_typing" translatable="false">{name}, steady typing</string>
-    <string name="llm_benchmark__result_speed" translatable="false">Judge a word {fix} ms, guess the next {next} ms, read a word {read} ms. {memory} MB of memory.</string>
+    <string name="llm_benchmark__result_speed" translatable="false">Judge a word {fix} ms, guess the next {next} ms, read a word {read} ms. Took {memory} MB of the phone\'s memory and left {left} MB.</string>
     <string name="llm_benchmark__result_power" translatable="false">{idle} mW idle, {typing} mW typing, {resting} mW loaded but idle. {from} °C to {to} °C.</string>
     <string name="llm_benchmark__result_power_charging" translatable="false">{from} °C to {to} °C. No battery reading: the phone was charging.</string>
     <string name="llm_benchmark__result_failed" translatable="false">Failed: {error}</string>

@@ -56,7 +56,11 @@ data class BenchmarkResult(
     val predicted: Int = 0,
     /** Which layers went to the processor that was asked for. */
     val placement: String = "",
+    /** What the process holds. Memory it shares with the Hexagon or the GPU is not in there, and so: */
     val memoryMb: Int = 0,
+    /** by how much the memory the whole phone could still give out went down, and what was left of it. */
+    val phoneMemoryUsedMb: Int = 0,
+    val phoneMemoryLeftMb: Int = 0,
     val batteryStartC: Double = 0.0,
     val batteryEndC: Double = 0.0,
     val headroomEnd: Double? = null,
@@ -87,7 +91,7 @@ data class BenchmarkReport(
     fun toMarkdown(withDetails: Boolean): String = buildString {
         appendLine("**$device** ($soc, $ramMb MB RAM), Android $android, app $app")
         appendLine()
-        appendLine("| model | on | fix ms | next ms | read ms | right | predicted | load s | MB | °C | mW idle → typing → loaded |")
+        appendLine("| model | on | fix ms | next ms | read ms | right | predicted | load s | MB (whole phone, left) | °C | mW idle → typing → loaded |")
         appendLine("|---|---|---|---|---|---|---|---|---|---|---|")
         for (r in results) {
             val name = r.config.model + if (r.config.typingSeconds > 0) ", typing" else ""
@@ -99,7 +103,7 @@ data class BenchmarkReport(
             appendLine(
                 "| $name | ${r.config.label} | ${r.fix?.median} (${r.fix?.p90}) | ${r.next?.median} (${r.next?.p90}) " +
                     "| ${r.read?.median} (${r.read?.p90}) | ${r.right}/${r.words} | ${r.predicted}/${r.words} | ${r.loadMs / 1000.0} " +
-                    "| ${r.memoryMb} | ${r.batteryStartC} → ${r.batteryEndC} | $power |",
+                    "| ${r.memoryMb} (${r.phoneMemoryUsedMb}, ${r.phoneMemoryLeftMb}) | ${r.batteryStartC} → ${r.batteryEndC} | $power |",
             )
         }
         appendLine()

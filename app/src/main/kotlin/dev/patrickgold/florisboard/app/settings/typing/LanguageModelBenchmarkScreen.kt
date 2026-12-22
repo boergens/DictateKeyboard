@@ -55,6 +55,9 @@ fun LanguageModelBenchmarkScreen() = FlorisScreen {
         LanguageModels.all.filter { LanguageModels.isInstalled(context, it) }
     }
     var askMobileData by remember { mutableStateOf<LocalModelSpec?>(null) }
+    var askDelete by remember { mutableStateOf<LocalModelSpec?>(null) }
+    var leftOut by remember { mutableStateOf(emptySet<String>()) }
+    val chosen = installed.filter { it.id !in leftOut }
     val running = state.running
 
     LaunchedEffect(Unit) { Benchmark.restore(context) }
@@ -78,7 +81,8 @@ fun LanguageModelBenchmarkScreen() = FlorisScreen {
                 Preference(
                     title = model.displayName,
                     summary = when {
-                        model in installed -> stringRes(R.string.llm_benchmark__model_installed, "size" to size)
+                        model in chosen -> stringRes(R.string.llm_benchmark__model_chosen, "size" to size)
+                        model in installed -> stringRes(R.string.llm_benchmark__model_left_out, "size" to size)
                         download?.error != null -> stringRes(R.string.llm_benchmark__model_failed, "error" to download.error)
                         download != null -> stringRes(R.string.llm_benchmark__model_loading, "percent" to download.percent, "size" to size)
                         else -> stringRes(R.string.llm_benchmark__model_download, "size" to size)
@@ -86,15 +90,19 @@ fun LanguageModelBenchmarkScreen() = FlorisScreen {
                     onClick = {
                         when {
                             running != null -> Unit
-                            model in installed -> {
-                                LanguageModels.delete(context, model)
-                                deletions++
-                            }
+                            model in installed ->
+                                leftOut = if (model.id in leftOut) leftOut - model.id else leftOut + model.id
                             download != null && download.error == null -> LocalModelDownloads.cancel(model.id)
                             isMetered(context) -> askMobileData = model
                             else -> LocalModelDownloads.start(context, model)
                         }
                     },
+                )
+            }
+            for (model in installed) {
+                Preference(
+                    title = stringRes(R.string.llm_benchmark__model_delete, "name" to model.displayName),
+                    onClick = { if (running == null) askDelete = model },
                 )
             }
         }
@@ -114,9 +122,9 @@ fun LanguageModelBenchmarkScreen() = FlorisScreen {
                 FlorisOutlinedButton(onClick = { Benchmark.stop() }, text = stringRes(R.string.llm_benchmark__stop))
             } else {
                 FlorisButton(
-                    onClick = { Benchmark.start(context) },
+                    onClick = { Benchmark.start(context, chosen) },
                     text = stringRes(R.string.llm_benchmark__start),
-                    enabled = installed.isNotEmpty(),
+                    enabled = chosen.isNotEmpty(),
                 )
                 Text(stringRes(R.string.llm_benchmark__advice), style = MaterialTheme.typography.bodySmall)
             }
@@ -143,6 +151,22 @@ fun LanguageModelBenchmarkScreen() = FlorisScreen {
                     text = stringRes(R.string.llm_benchmark__share),
                     enabled = running == null,
                 )
+            }
+        }
+
+        askDelete?.let { model ->
+            JetPrefAlertDialog(
+                title = stringRes(R.string.llm_benchmark__model_delete, "name" to model.displayName),
+                confirmLabel = stringRes(R.string.action__delete),
+                onConfirm = {
+                    LanguageModels.delete(context, model)
+                    deletions++
+                    askDelete = null
+                },
+                dismissLabel = stringRes(R.string.action__cancel),
+                onDismiss = { askDelete = null },
+            ) {
+                Text(stringRes(R.string.llm_benchmark__model_delete_message, "size" to Formatter.formatShortFileSize(context, model.totalBytes)))
             }
         }
 
@@ -180,7 +204,7 @@ private fun summary(result: BenchmarkResult): String {
     val speed = stringRes(
         R.string.llm_benchmark__result_speed,
         "fix" to result.fix?.median.toString(), "next" to result.next?.median.toString(),
-        "read" to result.read?.median.toString(), "memory" to result.memoryMb,
+        "read" to result.read?.median.toString(), "memory" to result.phoneMemoryUsedMb, "left" to result.phoneMemoryLeftMb,
     )
     if (result.typingMilliwatts == null) return speed
     return speed + "\n" + stringRes(
