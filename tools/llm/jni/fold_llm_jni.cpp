@@ -176,7 +176,8 @@ JNI(void, setContext)(JNIEnv * env, jclass, jlong handle, jbyteArray text) {
     guarded<int>(env, 0, [&] { model(handle).setContext(fromBytes(env, text)); return 0; });
 }
 
-// {index of the best word, its score, the score of the word at [keep], how many were looked at in full}
+// {index of the best word, its score, the score of the word at [keep], how many were looked at in full}, and
+// then the score of every word, NaN for those that were not.
 JNI(jfloatArray, choose)(JNIEnv * env, jclass, jlong handle, jobjectArray words, jfloatArray evidence, jfloat weight, jint keep) {
     return guarded<jfloatArray>(env, nullptr, [&] {
         std::vector<std::string> list;
@@ -190,9 +191,10 @@ JNI(jfloatArray, choose)(JNIEnv * env, jclass, jlong handle, jobjectArray words,
         if (env->GetArrayLength(evidence) != count) throw std::runtime_error("one piece of evidence per word");
         env->GetFloatArrayRegion(evidence, 0, count, weights.data());
         const WordModel::Choice choice = model(handle).choose(list, weights, weight, keep);
-        const jfloat values[] = { (jfloat) choice.best, choice.score, choice.keptScore, (jfloat) choice.evaluated };
-        jfloatArray out = env->NewFloatArray(4);
-        if (out != nullptr) env->SetFloatArrayRegion(out, 0, 4, values);
+        std::vector<jfloat> values = { (jfloat) choice.best, choice.score, choice.keptScore, (jfloat) choice.evaluated };
+        values.insert(values.end(), choice.scores.begin(), choice.scores.end());
+        jfloatArray out = env->NewFloatArray((jsize) values.size());
+        if (out != nullptr) env->SetFloatArrayRegion(out, 0, (jsize) values.size(), values.data());
         return out;
     });
 }

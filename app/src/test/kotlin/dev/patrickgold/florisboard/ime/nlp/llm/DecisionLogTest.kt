@@ -1,0 +1,125 @@
+package dev.patrickgold.florisboard.ime.nlp.llm
+
+import dev.patrickgold.florisboard.ime.nlp.latin.EvalKeyboard
+import dev.patrickgold.florisboard.ime.nlp.latin.KeyProximityInfo
+import dev.patrickgold.florisboard.ime.nlp.llm.LoggedWord.Outcome
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+class DecisionLogTest {
+    /** Presses the middle of every key of [word], except that [towards] moves some of them to another key by a part of the way. */
+    private fun press(word: String, vararg towards: Triple<Int, Char, Float>): FloatArray {
+        val points = FloatArray(word.length * 2)
+        word.forEachIndexed { i, char ->
+            val (x, y) = EvalKeyboard.centres.getValue(char)
+            val (_, other, part) = towards.firstOrNull { it.first == i } ?: Triple(i, char, 0f)
+            val (toX, toY) = EvalKeyboard.centres.getValue(other)
+            points[i * 2] = x + (toX - x) * part
+            points[i * 2 + 1] = y + (toY - y) * part
+        }
+        return points
+    }
+
+    private val timr = LoggedWord(
+        time = 0, typed = "timr", result = "time", outcome = Outcome.CHANGED,
+        taps = LoggedTap.of("timr", press("timr", Triple(3, 'e', 0.45f)), EvalKeyboard.layout),
+        before = "once upon a",
+        choices = listOf(
+            LoggedChoice("timr", -6f, -14.2f), LoggedChoice("time", -0.9f, -1.4f), LoggedChoice("tim", -5f, -9.5f), LoggedChoice("tier", -7f),
+        ),
+        lead = 12.8f, neededLead = 6f, waitedMillis = 12, engine = "timer", model = "Gemma on the Hexagon", expected = listOf("time", "day"),
+    )
+
+    @Test
+    fun `a press between two keys names the other one, a clean one does not`() {
+        val (t, i, m, r) = timr.taps
+        for (tap in listOf(t, i, m)) assertFalse(tap.isClose, "$tap")
+        assertTrue(r.isClose)
+        assertEquals("r", r.key)
+        assertEquals("e", r.neighbour)
+        assertEquals(0.45f, r.distance!!, 0.001f)
+        assertEquals(0.55f, r.neighbourDistance!!, 0.001f)
+    }
+
+    @Test
+    fun `a letter without a position is only named`() {
+        val points = press("schon").also { it[4] = Float.NaN; it[5] = Float.NaN }
+        val taps = LoggedTap.of("schon", points, EvalKeyboard.layout)
+        assertNull(taps[2].distance)
+        assertFalse(taps[2].isClose)
+        assertEquals(listOf("s", "c", "h", "o", "n"), taps.map { it.key })
+        assertEquals(listOf("a", "b"), LoggedTap.of("ab", null, EvalKeyboard.layout).map { it.key })
+        assertEquals(listOf(null, null), LoggedTap.of("ab", press("ab"), null).map { it.distance })
+    }
+
+    /** A split keyboard has some keys twice, and next to the last letters there are marks. */
+    @Test
+    fun `neither the same letter again nor a mark counts as a neighbour`() {
+        val layout = KeyProximityInfo.Layout(
+            intArrayOf('g'.code, 'g'.code, ','.code, 'h'.code), floatArrayOf(0f, 0.6f, 0.8f, 1f), floatArrayOf(0f, 0f, 0f, 0f),
+        )
+        assertEquals("h", LoggedTap.of("g", floatArrayOf(0.4f, 0f), layout).single().neighbour)
+    }
+
+    @Test
+    fun `the story of a correction tells what was pressed and what tipped the scales`() {
+        assertEquals("timr → time", timr.headline())
+        assertEquals(
+            """
+            The model changed it.
+            Pressed: t · i · m · r (close to e)
+              r missed by 0.45 of a key, e was 0.55 away
+            Before it: “once upon a”
+            Expected here: time, day (right, number 1)
+            Scores, higher is better (fingers + sentence):
+              time: −1.4 = −0.9 + −0.5
+              tim: −9.5 = −5.0 + −4.5
+              timr: −14.2 = −6.0 + −8.2  ← as typed, but in no dictionary
+              no chance from their first letters on: tier
+            “time” was ahead by 12.8; it takes 6.0 to change a word unasked.
+            The engine alone would have written “timer”.
+            Gemma on the Hexagon, space waited 12 ms
+            """.trimIndent(),
+            timr.explain(),
+        )
+    }
+
+    @Test
+    fun `nothing is claimed about an engine that was not done`() {
+        assertFalse("engine" in timr.copy(engine = null).explain())
+        assertContains(timr.copy(engine = "time").explain(), "The engine alone would have done the same.")
+    }
+
+    @Test
+    fun `in doubt is what was asked about, changed or picked`() {
+        assertTrue(timr.isInDoubt)
+        assertTrue(timr.copy(outcome = Outcome.KEPT, result = "timr").isInDoubt)
+        assertTrue(timr.copy(outcome = Outcome.TOO_LATE, result = "timr").isInDoubt)
+        assertTrue(timr.copy(outcome = Outcome.ENGINE).isInDoubt)
+        assertTrue(timr.copy(outcome = Outcome.PICKED).isInDoubt)
+        assertFalse(timr.copy(outcome = Outcome.ENGINE, result = "timr").isInDoubt)
+        assertFalse(timr.copy(outcome = Outcome.NO_DOUBT, result = "timr").isInDoubt)
+    }
+
+    @Test
+    fun `taking a correction back marks the last one of its kind, once`() {
+        val other = timr.copy(typed = "teh", result = "the")
+        val once = DecisionLog.undone(listOf(other, timr, timr), "timr", "time")
+        assertEquals(listOf(false, true, false), once.map { it.undone })
+        assertEquals("timr → time → timr (you took it back)", once[1].headline())
+        assertEquals(listOf(false, true, true), DecisionLog.undone(once, "timr", "time").map { it.undone })
+        val unrelated = listOf(other)
+        assertTrue(DecisionLog.undone(unrelated, "timr", "time") === unrelated)
+    }
+
+    @Test
+    fun `an entry comes back from the file as it was`() {
+        assertEquals(listOf(timr), Json.decodeFromString<List<LoggedWord>>(Json.encodeToString(listOf(timr))))
+    }
+}

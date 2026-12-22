@@ -76,6 +76,10 @@ class LanguageModelAssistant(private val context: Context) {
 
     val isReady: Boolean get() = LanguageModelClient.isReady
 
+    /** How the last call of [decide] went, for the [DecisionLog]. */
+    private class Trace(val word: String, val asked: Question?, val verdict: LanguageModelClient.Verdict?, val outcome: LoggedWord.Outcome, val millis: Int)
+    private var trace: Trace? = null
+
     /** The keyboard has opened on a field the model may help with, or on one it must not see ([allowed]). */
     fun onKeyboardShown(allowed: Boolean, languages: List<Locale>) {
         if (allowed && prefs.suggestion.enabled.get() && prefs.suggestion.languageModel.get()) {
@@ -151,6 +155,7 @@ class LanguageModelAssistant(private val context: Context) {
      * nobody doubts there is nothing to wait for.
      */
     fun decide(word: String): Decision? {
+        trace = null
         val current = case?.takeIf { it.word == word } ?: return null
         case = null
         if (!isReady || !prefs.suggestion.autoCorrect.get()) return null
@@ -165,14 +170,53 @@ class LanguageModelAssistant(private val context: Context) {
         if (BuildConfig.DEBUG) {
             Log.d(TAG, "$word: ${verdict?.let { v -> asked?.pool?.words?.getOrNull(v.best) + " " + v.lead } ?: "too late"} after ${SystemClock.uptimeMillis() - started} ms")
         }
-        if (verdict == NOT_ASKED) return null
+        val millis = (SystemClock.uptimeMillis() - started).toInt()
+        if (verdict == NOT_ASKED) {
+            trace = Trace(word, null, null, LoggedWord.Outcome.NO_DOUBT, millis)
+            return null
+        }
         if (verdict == null || verdict == NONE) {
+            trace = Trace(word, asked, null, LoggedWord.Outcome.TOO_LATE, millis)
             LanguageModelClient.countTooLate()
             return null
         }
-        val replacement = replacement(asked!!, verdict).takeIf { it.isEligibleForAutoCommit } ?: return Decision(null)
-        LanguageModelClient.countCorrection()
+        val replacement = replacement(asked!!, verdict).takeIf { it.isEligibleForAutoCommit }
+        trace = Trace(word, asked, verdict, if (replacement == null) LoggedWord.Outcome.KEPT else LoggedWord.Outcome.CHANGED, millis)
+        if (replacement != null) LanguageModelClient.countCorrection()
         return Decision(replacement)
+    }
+
+    /**
+     * The entry for the log about [word], which has just been decided on and became [result]. [before] is the
+     * text in front of it, [taps] how it was typed, [engine] what the engine would have written.
+     */
+    internal fun entry(word: String, result: String, before: String, taps: List<LoggedTap>, engine: String?, position: Int?): LoggedWord {
+        val told = trace?.takeIf { it.word == word && position == null }
+        val read = window.of(before)
+        val pool = told?.asked?.pool
+        return LoggedWord(
+            time = System.currentTimeMillis(),
+            typed = word,
+            result = result,
+            outcome = when {
+                position != null -> LoggedWord.Outcome.PICKED
+                // What the model is not asked about the engine may still change.
+                told == null || (told.outcome == LoggedWord.Outcome.NO_DOUBT && word != result) -> LoggedWord.Outcome.ENGINE
+                else -> told.outcome
+            },
+            taps = taps,
+            before = read.takeLast(LOGGED_CONTEXT).let { if (it.length < read.length) "…$it" else it },
+            choices = pool?.words.orEmpty().mapIndexed { i, choice ->
+                LoggedChoice(choice, pool!!.evidence[i], told!!.verdict?.scores?.getOrNull(i)?.takeUnless { it.isNaN() })
+            },
+            lead = told?.verdict?.lead,
+            neededLead = pool?.let { leadFor(prefs.correction.autoCorrectStrength.get(), it.isKnown) },
+            waitedMillis = told?.millis,
+            engine = engine,
+            model = (LanguageModelClient.state.value as? LanguageModelClient.State.Ready)?.setup?.let { "${it.name} on the ${it.processor.label}" },
+            expected = forecast?.takeIf { it.context == read }?.words.orEmpty(),
+            position = position?.takeIf { it > 0 },
+        )
     }
 
     /** The model's favourite, marked to be taken by Space if it is far enough ahead of what was typed. */
@@ -237,6 +281,7 @@ class LanguageModelAssistant(private val context: Context) {
         private const val KEEP_MILLIS = 60_000L
 
         private const val FORECAST_SIZE = 6
+        private const val LOGGED_CONTEXT = 80
         private const val OFFERS = 5
         private const val COMPLETIONS = 2
     }

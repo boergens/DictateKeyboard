@@ -1803,6 +1803,11 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
             key = "suggestion__language_model",
             default = true,
         )
+        // Remembers how the last words came about (DecisionLog). Off, because it holds what was typed.
+        val decisionLog = boolean(
+            key = "suggestion__decision_log",
+            default = false,
+        )
         val languageModelChoice = enum(
             key = "suggestion__language_model_choice",
             default = LanguageModelChoice.AUTOMATIC,

@@ -99,6 +99,7 @@ import dev.patrickgold.florisboard.app.settings.smartbar.SmartbarSecondActionsSc
 import dev.patrickgold.florisboard.app.settings.theme.ThemeManagerScreen
 import dev.patrickgold.florisboard.app.settings.theme.ThemeManagerScreenAction
 import dev.patrickgold.florisboard.app.settings.theme.ThemeScreen
+import dev.patrickgold.florisboard.app.settings.typing.DecisionLogScreen
 import dev.patrickgold.florisboard.app.settings.typing.LanguageModelBenchmarkScreen
 import dev.patrickgold.florisboard.app.settings.typing.TypingScreen
 import dev.patrickgold.florisboard.app.setup.SetupScreen
@@ -269,6 +270,10 @@ object Routes {
         @Serializable
         @Deeplink("settings/typing/llm-benchmark")
         object LanguageModelBenchmark
+
+        @Serializable
+        @Deeplink("settings/typing/decision-log")
+        object DecisionLog
 
         @Serializable
         @Deeplink("settings/dictionary")
@@ -460,6 +465,7 @@ object Routes {
 
             composableWithDeepLink(Settings.Typing::class) { TypingScreen() }
             composableWithDeepLink(Settings.LanguageModelBenchmark::class) { LanguageModelBenchmarkScreen() }
+            composableWithDeepLink(Settings.DecisionLog::class) { DecisionLogScreen() }
 
             composableWithDeepLink(Settings.Dictionary::class) { DictionaryScreen() }
             composableWithDeepLink(Settings.LearnedWords::class) { LearnedWordsScreen() }

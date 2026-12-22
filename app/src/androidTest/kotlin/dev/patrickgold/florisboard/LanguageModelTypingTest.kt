@@ -1,12 +1,20 @@
 package dev.patrickgold.florisboard
 
+import android.content.Intent
+import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.patrickgold.florisboard.app.FlorisPreferenceStore
+import dev.patrickgold.florisboard.ime.nlp.llm.DecisionLog
 import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelChoice
 import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelClient
 import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModels
+import dev.patrickgold.florisboard.ime.nlp.llm.LoggedWord
 import dev.patrickgold.florisboard.ime.text.key.KeyCode
+import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -21,6 +29,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class LanguageModelTypingTest : TypingTest() {
     private val nlpManager by context.nlpManager()
+    private val prefs by FlorisPreferenceStore
     private val file = LanguageModels.file(context, LanguageModels.QWEN)
 
     @Before
@@ -36,6 +45,8 @@ class LanguageModelTypingTest : TypingTest() {
 
     @After
     fun removeModel() {
+        runBlocking { prefs.suggestion.decisionLog.set(false) }
+        DecisionLog.clear(context)
         LanguageModelClient.attach(context, emptyList())
         file.delete()
     }
@@ -59,6 +70,8 @@ class LanguageModelTypingTest : TypingTest() {
 
     @Test
     fun correctsAWordAndGivesItBack() {
+        DecisionLog.clear(context)
+        runBlocking { prefs.suggestion.decisionLog.set(true) }
         for (word in listOf("once", "upon", "a")) {
             type(word)
             tap(spaceBars().first())
@@ -75,6 +88,36 @@ class LanguageModelTypingTest : TypingTest() {
         screenshot("model-corrected")
         tap(key(KeyCode.DELETE))
         waitFor("what was typed, in \"${text()}\"") { text() == "once upon a timr " }
+
+        val entry = DecisionLog.words.value.first()
+        assertEquals("$entry", listOf("timr", "time"), listOf(entry.typed, entry.result))
+        assertEquals("$entry", LoggedWord.Outcome.CHANGED, entry.outcome)
+        assertTrue("$entry", entry.undone)
+        assertEquals("once upon a", entry.before)
+        // Every key was pressed in its middle.
+        assertTrue("$entry", entry.taps.size == 4 && entry.taps.all { it.distance!! < 0.1f && it.neighbourDistance!! > 0.8f })
+        assertTrue("$entry", entry.choices.filter { it.score != null }.map { it.word }.containsAll(listOf("timr", "time")))
+        assertEquals(listOf("a", "upon", "once"), DecisionLog.words.value.drop(1).map { it.typed })
+
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse("ui://florisboard/settings/typing/decision-log"))
+                .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(context.packageName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        fun shown(text: String) = instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)?.firstOrNull()
+        waitFor("the entry in the log") { shown("you took it back") != null }
+        generateSequence(shown("you took it back")) { it.parent }.first { it.isClickable }.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        waitFor("its story") { shown("as typed, but in no dictionary") != null }
+        screenshot("decision-log")
+    }
+
+    @Test
+    fun logsNothingUnlessItIsToldTo() {
+        DecisionLog.clear(context)
+        type("once")
+        tap(spaceBars().first())
+        waitFor("the text, which is now \"${text()}\"") { text() == "once " }
+        assertEquals(emptyList<LoggedWord>(), DecisionLog.words.value)
     }
 
     @Test

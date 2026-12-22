@@ -38,6 +38,7 @@ public:
         float score = 0;      // of the best word
         float keptScore = 0;  // of the word that was asked for by [keep]
         int evaluated = 0;    // how many words had to be looked at in full
+        std::vector<float> scores; // of all words, NaN for those that were out of the race before that
     };
 
     // The word with the highest weight * score(word) + evidence[word], and nothing about the others, which

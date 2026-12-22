@@ -31,7 +31,8 @@ internal object LanguageModelNative {
 
     /**
      * The word with the highest [weight] * log-probability + its [evidence]: its index, its score, the score
-     * of the word at index [keep] (-1 for none), and how many words had to be looked at in full.
+     * of the word at index [keep] (-1 for none), and how many words had to be looked at in full; then the
+     * score of every word, NaN for those that were out of the race before that.
      */
     @JvmStatic external fun choose(
         model: Long, words: Array<ByteArray>, evidence: FloatArray, weight: Float, keep: Int,

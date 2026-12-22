@@ -268,6 +268,11 @@ fun TypingScreen() = FlorisScreen {
                 },
                 onClick = { navController.navigate(Routes.Settings.LanguageModelBenchmark) },
             )
+            Preference(
+                title = stringRes(R.string.decision_log__title),
+                summary = stringRes(R.string.decision_log__entry_summary),
+                onClick = { navController.navigate(Routes.Settings.DecisionLog) },
+            )
         }
     }
 }

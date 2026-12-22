@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <limits>
 #include <map>
 #include <stdexcept>
 
@@ -240,6 +241,7 @@ WordModel::Choice WordModel::choose(
     const std::vector<std::string> & words, const std::vector<float> & evidence, float weight, int keep) {
     Impl & m = *impl;
     Choice choice;
+    choice.scores.assign(words.size(), std::numeric_limits<float>::quiet_NaN());
     std::vector<std::pair<float, int>> hopes; // the most a word can still reach, and which one
     for (size_t w = 0; w < words.size(); w++) {
         const auto tokens = m.tokenize((m.atStart || m.addsSpace ? "" : " ") + words[w], false);
@@ -264,6 +266,7 @@ WordModel::Choice WordModel::choose(
         choice.evaluated += (int) round.size();
         for (size_t i = 0; i < round.size(); i++) {
             const float total = weight * scores[i] + evidence[round[i]];
+            choice.scores[round[i]] = total;
             if (round[i] == keep) choice.keptScore = total;
             if (choice.best < 0 || total > choice.score) { choice.best = round[i]; choice.score = total; }
         }

@@ -37,7 +37,11 @@ import dev.patrickgold.florisboard.ime.media.emoji.EmojiSuggestionType
 import dev.patrickgold.florisboard.ime.media.emoji.emojiQuerySource
 import dev.patrickgold.florisboard.ime.nlp.han.HanShapeBasedLanguageProvider
 import dev.patrickgold.florisboard.ime.nlp.latin.LatinLanguageProvider
+import dev.patrickgold.florisboard.ime.nlp.latin.KeyProximityInfo
+import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
+import dev.patrickgold.florisboard.ime.nlp.llm.DecisionLog
 import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelAssistant
+import dev.patrickgold.florisboard.ime.nlp.llm.LoggedTap
 import dev.patrickgold.florisboard.ime.nlp.math.Calculator
 import dev.patrickgold.florisboard.ime.nlp.math.MathSuggestionCandidate
 import dev.patrickgold.florisboard.ime.text.key.KeyVariation
@@ -351,6 +355,7 @@ class NlpManager(context: Context) {
                 launch { languageModel.prepare(case, content, latin.candidatePoolFor(word, subtype), latin) }
             }
             val computed = computeSuggestions(subtype, content)
+            engineChoice = word to computed.firstOrNull { it.isEligibleForAutoCommit }?.text?.toString()
             val candidates = if (assisted && latin != null) languageModel.withForecast(content, computed, latin) else computed
             internalSuggestionsGuard.withLock {
                 if (internalSuggestions.first < reqTime) {
@@ -371,6 +376,25 @@ class NlpManager(context: Context) {
                 if (internalSuggestions.first == reqTime) internalSuggestions = reqTime to better
             }
         }.apply { invokeOnCompletion { case?.close() } }
+    }
+
+    /** The last word the engine was asked about, and what it alone would replace it with. */
+    @Volatile
+    private var engineChoice: Pair<String, String?> = "" to null
+
+    /**
+     * Puts into the [DecisionLog] what became of [word], if the user keeps one: [result] was written, taken
+     * from [position] in the strip (0 if that is not known) or, with none, without being asked. To be called
+     * while the word still stands in the editor and its taps are still remembered.
+     */
+    fun logDecision(word: String, result: String, position: Int? = null) {
+        if (!prefs.suggestion.decisionLog.get() || (word.isBlank() && position == null)) return
+        val state = keyboardManager.activeState
+        if (state.isIncognitoMode || state.keyVariation == KeyVariation.PASSWORD || editorInstance.activeInfo.isRawInputEditor) return
+        val before = editorInstance.activeContent.textBeforeSelection.removeSuffix(word)
+        val taps = LoggedTap.of(word, TouchTrace.pointsFor(word), KeyProximityInfo.snapshot())
+        val engine = engineChoice.takeIf { it.first == word }?.let { it.second ?: word }
+        DecisionLog.add(appContext, languageModel.entry(word, result, before, taps, engine, position))
     }
 
     /** The language model that improves on the engine's suggestions while it is loaded. */

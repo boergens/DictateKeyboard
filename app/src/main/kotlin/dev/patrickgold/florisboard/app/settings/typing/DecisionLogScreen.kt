@@ -1,0 +1,151 @@
+package dev.patrickgold.florisboard.app.settings.typing
+
+import android.content.Intent
+import android.text.format.DateUtils
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import dev.patrickgold.florisboard.R
+import dev.patrickgold.florisboard.app.FlorisPreferenceStore
+import dev.patrickgold.florisboard.clipboardManager
+import dev.patrickgold.florisboard.ime.nlp.llm.DecisionLog
+import dev.patrickgold.florisboard.ime.nlp.llm.LoggedWord
+import dev.patrickgold.florisboard.lib.compose.FlorisScreen
+import dev.patrickgold.jetpref.datastore.model.collectAsState as collectPreference
+import dev.patrickgold.jetpref.material.ui.JetPrefAlertDialog
+import kotlinx.coroutines.launch
+import org.florisboard.lib.android.showShortToastSync
+import org.florisboard.lib.compose.FlorisOutlinedButton
+import org.florisboard.lib.compose.stringRes
+
+/** How the last words came about: what was pressed, what it could have meant, and what tipped the scales. */
+@Composable
+fun DecisionLogScreen() = FlorisScreen {
+    title = stringRes(R.string.decision_log__title)
+    previewFieldVisible = true
+    scrollable = false
+
+    val prefs by FlorisPreferenceStore
+    val context = LocalContext.current
+    val clipboardManager by context.clipboardManager()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val words by DecisionLog.words.collectAsState()
+    val isKept by prefs.suggestion.decisionLog.collectPreference()
+    var onlyDoubts by remember { mutableStateOf(true) }
+    var open by remember { mutableStateOf<LoggedWord?>(null) }
+    var askShare by remember { mutableStateOf(false) }
+    val shown = if (onlyDoubts) words.filter { it.isInDoubt } else words
+
+    LaunchedEffect(Unit) { DecisionLog.load(context) }
+
+    content {
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            item {
+                Toggle(stringRes(R.string.decision_log__keep), stringRes(R.string.decision_log__keep_summary), isKept) {
+                    scope.launch { prefs.suggestion.decisionLog.set(it) }
+                }
+                Toggle(stringRes(R.string.decision_log__only_doubts), null, onlyDoubts) { onlyDoubts = it }
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FlorisOutlinedButton(onClick = { askShare = true }, text = stringRes(R.string.decision_log__share), enabled = shown.isNotEmpty())
+                    FlorisOutlinedButton(onClick = { DecisionLog.clear(context) }, text = stringRes(R.string.decision_log__clear), enabled = words.isNotEmpty())
+                }
+                HorizontalDivider()
+                if (shown.isEmpty()) {
+                    Text(modifier = Modifier.padding(16.dp), text = stringRes(R.string.decision_log__empty))
+                }
+            }
+            items(shown) { word ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { open = if (open == word) null else word }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            modifier = Modifier.weight(1f),
+                            text = word.headline(),
+                            fontWeight = if (word.typed != word.result) FontWeight.Bold else FontWeight.Normal,
+                        )
+                        Text(
+                            text = DateUtils.formatDateTime(context, word.time, DateUtils.FORMAT_SHOW_TIME),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (open == word) {
+                        Text(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            text = word.explain(),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        val copied = stringRes(R.string.decision_log__copied)
+                        FlorisOutlinedButton(
+                            onClick = {
+                                clipboardManager.addNewPlaintext(word.headline() + "\n" + word.explain())
+                                context.showShortToastSync(copied)
+                            },
+                            text = stringRes(R.string.decision_log__copy),
+                        )
+                    }
+                }
+                HorizontalDivider()
+            }
+        }
+
+        if (askShare) {
+            JetPrefAlertDialog(
+                title = stringRes(R.string.decision_log__share_title),
+                confirmLabel = stringRes(R.string.decision_log__share),
+                onConfirm = {
+                    askShare = false
+                    val text = shown.joinToString("\n\n") { it.headline() + "\n" + it.explain() }
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                    context.startActivity(Intent.createChooser(send, null))
+                },
+                dismissLabel = stringRes(R.string.action__cancel),
+                onDismiss = { askShare = false },
+            ) {
+                Text(stringRes(R.string.decision_log__share_message, "count" to shown.size))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Toggle(title: String, summary: String?, isOn: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable { onChange(!isOn) }.padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title)
+            if (summary != null) Text(summary, style = MaterialTheme.typography.bodySmall)
+        }
+        androidx.compose.material3.Switch(checked = isOn, onCheckedChange = onChange)
+    }
+}

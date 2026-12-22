@@ -62,6 +62,7 @@ import dev.patrickgold.florisboard.ime.nlp.SuggestionCandidate
 import dev.patrickgold.florisboard.ime.nlp.WordOrigin
 import dev.patrickgold.florisboard.ime.nlp.WordSuggestionCandidate
 import dev.patrickgold.florisboard.ime.nlp.latin.DictFold
+import dev.patrickgold.florisboard.ime.nlp.llm.DecisionLog
 import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
 import dev.patrickgold.florisboard.ime.nlp.latin.WordLearningGate
 import dev.patrickgold.florisboard.ime.nlp.math.MathSuggestionCandidate
@@ -736,7 +737,9 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
      * question.
      */
     private fun endOfWord(): SuggestionCandidate? {
-        val candidate = nlpManager.getAutoCommitCandidate(editorInstance.activeContent.composingText)
+        val word = editorInstance.activeContent.composingText
+        val candidate = nlpManager.getAutoCommitCandidate(word)
+        nlpManager.logDecision(word, candidate?.text?.toString() ?: word)
         if (candidate != null) {
             commitAutoCorrection(candidate)
             lastTypedWord = null
@@ -818,6 +821,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
             // context, kept deliberately narrow: letters and an apostrophe, nothing else.
             val picked = candidate.text.toString()
             val content = editorInstance.activeContent
+            nlpManager.logDecision(content.composingText, picked, nlpManager.activeCandidates.indexOf(candidate) + 1)
             val before = content.textBeforeSelection.removeSuffix(content.composingText).trimEnd()
             val previous = before.takeLastWhile { DictFold.isWordChar(it) || it == '\'' }
             if (previous.isNotEmpty()) {
@@ -1108,6 +1112,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
             correction.inserted.length + boundary.length,
             correction.replaced + boundary,
         )
+        DecisionLog.markUndone(appContext, correction.replaced, correction.inserted)
         // The restored word is the user's own spelling again; nothing about the taps that produced it
         // still describes what is in the editor (issue #242).
         TouchTrace.reset()

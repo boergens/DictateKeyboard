@@ -40,7 +40,7 @@ object LanguageModelClient {
     }
 
     /** How far the best word of a judgement is ahead of the typed one, and which it is. */
-    data class Verdict(val best: Int, val lead: Float)
+    data class Verdict(val best: Int, val lead: Float, val scores: List<Float> = emptyList())
 
     private val _state = MutableStateFlow<State>(State.Off)
     val state: StateFlow<State> = _state.asStateFlow()
@@ -133,7 +133,10 @@ object LanguageModelClient {
 
     /** The verdict in an answer to [judge], or null if there is none in it. */
     fun verdictOf(answer: Bundle?): Verdict? = answer?.takeIf { it.containsKey(LanguageModelProtocol.KEY_BEST) }?.let {
-        Verdict(it.getInt(LanguageModelProtocol.KEY_BEST), it.getFloat(LanguageModelProtocol.KEY_LEAD))
+        Verdict(
+            it.getInt(LanguageModelProtocol.KEY_BEST), it.getFloat(LanguageModelProtocol.KEY_LEAD),
+            it.getFloatArray(LanguageModelProtocol.KEY_SCORES)?.toList().orEmpty(),
+        )
     }
 
     suspend fun predict(context: String, count: Int): List<String> =

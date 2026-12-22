@@ -95,6 +95,7 @@ class LanguageModelService : Service() {
         )
         reply.putInt(LanguageModelProtocol.KEY_BEST, choice[0].toInt())
         reply.putFloat(LanguageModelProtocol.KEY_LEAD, choice[1] - choice[2])
+        reply.putFloatArray(LanguageModelProtocol.KEY_SCORES, choice.copyOfRange(4, choice.size))
     }
 
     private fun predict(data: Bundle, reply: Bundle) {
@@ -135,6 +136,9 @@ internal object LanguageModelProtocol {
 
     /** How far the best word is ahead of the one that was typed. */
     const val KEY_LEAD = "lead"
+
+    /** The score of every word, NaN for those that never had a chance. */
+    const val KEY_SCORES = "scores"
     const val KEY_MILLIS = "millis"
     const val KEY_ERROR = "error"
 }
