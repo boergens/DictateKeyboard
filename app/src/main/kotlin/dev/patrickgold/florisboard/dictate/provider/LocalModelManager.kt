@@ -12,11 +12,13 @@ package dev.patrickgold.florisboard.dictate.provider
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
@@ -105,35 +107,53 @@ object LocalModelManager {
         total: Long,
         onProgress: (downloaded: Long, total: Long) -> Unit,
     ) {
-        val request = Request.Builder().url(file.url).build()
-        client.newCall(request).execute().use { response ->
-            check(response.isSuccessful) { "HTTP ${response.code} downloading ${file.url}" }
-            val body = response.body ?: error("empty response body for ${file.url}")
-            val digest = if (file.sha256 != null) MessageDigest.getInstance("SHA-256") else null
-            body.byteStream().use { input ->
-                dest.outputStream().buffered().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var fileDone = 0L
-                    while (true) {
-                        coroutineContext.ensureActive() // cancellation-aware
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        digest?.update(buffer, 0, read)
-                        fileDone += read
-                        onProgress(baseCompleted + fileDone, total)
+        val digest = if (file.sha256 != null) MessageDigest.getInstance("SHA-256") else null
+        dest.outputStream().buffered().use { output ->
+            val buffer = ByteArray(64 * 1024)
+            var fileDone = 0L
+            var failures = 0
+            // A dropped connection picks up where it stopped: a language model is gigabytes, and one lost
+            // moment of Wi-Fi must not send it back to the start.
+            while (fileDone < file.sizeBytes) {
+                val before = fileDone
+                try {
+                    val request = Request.Builder().url(file.url)
+                        .apply { if (fileDone > 0) header("Range", "bytes=$fileDone-") }.build()
+                    client.newCall(request).execute().use { response ->
+                        check(response.isSuccessful) { "HTTP ${response.code} downloading ${file.url}" }
+                        check(fileDone == 0L || response.code == 206) { "the server cannot resume ${file.url}" }
+                        val body = response.body ?: error("empty response body for ${file.url}")
+                        body.byteStream().use { input ->
+                            while (true) {
+                                coroutineContext.ensureActive() // cancellation-aware
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                output.write(buffer, 0, read)
+                                digest?.update(buffer, 0, read)
+                                fileDone += read
+                                onProgress(baseCompleted + fileDone, total)
+                            }
+                        }
                     }
-                }
-            }
-            check(dest.length() == file.sizeBytes) {
-                "size mismatch for ${file.destName}: expected ${file.sizeBytes}, got ${dest.length()}"
-            }
-            if (digest != null) {
-                val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                check(actual.equals(file.sha256, ignoreCase = true)) {
-                    "checksum mismatch for ${file.destName}"
+                    if (fileDone < file.sizeBytes) throw IOException("connection closed early")
+                } catch (e: IOException) {
+                    failures = if (fileDone > before) 1 else failures + 1
+                    if (failures > MAX_FAILURES) throw e
+                    delay(2_000L * failures)
                 }
             }
         }
+        check(dest.length() == file.sizeBytes) {
+            "size mismatch for ${file.destName}: expected ${file.sizeBytes}, got ${dest.length()}"
+        }
+        if (digest != null) {
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            check(actual.equals(file.sha256, ignoreCase = true)) {
+                "checksum mismatch for ${file.destName}"
+            }
+        }
     }
+
+    /** Attempts in a row that bring nothing at all before a download is given up. */
+    private const val MAX_FAILURES = 5
 }
