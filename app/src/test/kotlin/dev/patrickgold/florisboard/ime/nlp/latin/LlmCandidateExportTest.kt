@@ -19,17 +19,18 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
  * [LatinLanguageProvider.suggest] behind Android classes, are repeated here in [engineDecision].
  */
 class LlmCandidateExportTest {
-    /** [cost]: the excess tap distance, or null where the taps say nothing. [kind]: how it was found. */
+    /** What today's engine makes of a word with this language active. */
     @Serializable
-    data class Candidate(val word: String, val freq: Int, val cost: Float?, val kind: String)
+    data class Reading(val known: Boolean, val strip: List<String>, val auto: String?)
 
+    /** What [CandidatePool] has a language model choose from; the typed word comes first. */
     @Serializable
-    data class Reading(val known: Boolean, val strip: List<String>, val auto: String?, val candidates: List<Candidate>)
+    data class Pool(val words: List<String>, val evidence: List<Float>, val known: Boolean)
 
     @Serializable
     data class Item(
         val sentence: Int, val group: String, val seed: Int, val context: String, val truth: String,
-        val clean: String, val typed: String, val slip: String, val readings: Map<String, Reading>,
+        val clean: String, val typed: String, val slip: String, val readings: Map<String, Reading>, val pool: Pool?,
     )
 
     private class Language(val code: String, stored: Map<String, Int>, bigramText: String) {
@@ -46,8 +47,9 @@ class LlmCandidateExportTest {
         val alphabet = words.flatMapTo(HashSet()) { it.asIterable() }
         val bigrams = NgramIndex.parse(bigramText)
         /** What a word looks like typed on plain letter keys: no accents, no ß, no apostrophe. */
-        val byPlainKeys = words.groupBy { plain(it) }
+        val byPlainKeys = words.groupBy { CandidatePool.plain(it) }
         fun form(key: String) = canonical[key] ?: key
+        val forPool = CandidatePool.Language(freq, canonical, index)
     }
 
     @Test
@@ -67,13 +69,15 @@ class LlmCandidateExportTest {
                 for (seed in 0 until SEEDS) {
                     val rng = Random(number * 1000 + seed)
                     words.forEachIndexed { at, truth ->
-                        val clean = plain(truth)
+                        val clean = CandidatePool.plain(truth)
                         if (clean.isNotEmpty() && clean.all { it in EvalKeyboard.centres }) {
                             val (typed, taps, slip) = mistype(clean, rng)
                             val previous = words.getOrNull(at - 1)?.lowercase()
                             out.appendLine(Json.encodeToString(Item(
                                 number, group, seed, words.take(at).joinToString(" "), truth, clean, typed, slip,
                                 languages.associate { it.code to read(it, typed, taps, previous) },
+                                CandidatePool.of(typed, taps, EvalKeyboard.layout, languages.map { it.forPool })
+                                    ?.let { Pool(it.words, it.evidence.toList(), it.isKnown) },
                             )))
                         }
                     }
@@ -103,20 +107,7 @@ class LlmCandidateExportTest {
         }
         val known = typed in lang.freq
         val (strip, auto) = if (known || typed.length < 3) emptyList<String>() to null else engineDecision(lang, typed, taps, context)
-
-        // Everything the word could have been, for a judge who knows more about the sentence than a bigram.
-        val candidates = LinkedHashMap<String, Candidate>()
-        fun add(key: String, cost: Float?, kind: String) {
-            candidates.putIfAbsent(key, Candidate(lang.form(key), lang.freq[key] ?: return, cost, kind))
-        }
-        lang.byPlainKeys[typed].orEmpty().forEach { add(it, 0f, "same-keys") }
-        TouchBeamDecoder.decode(taps, typed, lang.index, EvalKeyboard.layout, 12).forEach { add(it.word, it.cost, "touch") }
-        for (edit in EditDistance.edits1(typed, PLAIN_LETTERS)) {
-            lang.byPlainKeys[edit].orEmpty().forEach {
-                add(it, null, if (edit.length != typed.length) "length" else if (edit.toSet() == typed.toSet()) "swapped" else "letter")
-            }
-        }
-        return Reading(known, strip, auto, candidates.values.sortedByDescending { it.freq }.take(40))
+        return Reading(known, strip, auto)
     }
 
     /** What the strip offers and what Space would silently take, as [LatinLanguageProvider.suggest] has it. */
@@ -159,9 +150,5 @@ class LlmCandidateExportTest {
         const val SEEDS = 3
         const val SLIP_SHARE = 0.25
         const val CONTEXT_WEIGHT = 0.3 // LatinLanguageProvider.CONTEXT_WEIGHT, which is private
-        val PLAIN_LETTERS = ('a'..'z').toSet()
-
-        fun plain(word: String): String =
-            DictFold.foldAccents(word.lowercase().replace("ß", "ss")).filter { it != '\'' && it != '’' }
     }
 }

@@ -1302,6 +1302,38 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
         return out.toList()
     }
 
+    // --- What a language model gets to choose from -----------------------------------------------------
+
+    private val poolLanguages = guardedByLock { mutableMapOf<String, Pair<LowerIndex, CandidatePool.Language>>() }
+
+    /**
+     * Everything [word] may have been meant to be in any of the keyboard languages, or null when it needs no
+     * judge ([CandidatePool.of]). Unlike everything else here this does not ask which language is active: a
+     * model reads the sentence, and the sentence says what it is written in.
+     */
+    internal suspend fun candidatePoolFor(word: String, subtype: Subtype): CandidatePool.Pool? {
+        if (!isDictionaryJudgeable(word)) return null
+        val points = TouchTrace.pointsFor(word)
+        val subtypes = (listOf(subtype) + subtypeManager.subtypes).distinctBy { dictLangFor(it) }
+        val languages = subtypes.mapNotNull { other ->
+            val index = lowerIndexFor(other)
+            val prefixIndex = prefixIndexFor(other) ?: return@mapNotNull null
+            if (index.freq.isEmpty()) return@mapNotNull null
+            poolLanguages.withLock { cache ->
+                cache[index.lang]?.takeIf { it.first === index }?.second
+                    ?: CandidatePool.Language(index.freq, index.canonical, prefixIndex).also { cache[index.lang] = index to it }
+            }
+        }
+        if (languages.isEmpty()) return null
+        // The user's own words are words, the ones that were merely picked up from their typing included: what
+        // somebody has written more than once they mean.
+        val own = HashMap<String, String>()
+        for (other in subtypes) userVocabularyFor(other)?.words?.forEach { (_, stored) -> own[stored.lowercase()] = stored }
+        val key = word.lowercase()
+        if (key !in own && subtypes.any { (learnedSnapshotFor(it)?.scoreOfKey(key) ?: 0.0) > 0.0 }) own[key] = word
+        return CandidatePool.of(word, points, KeyProximityInfo.snapshot(), languages, own)
+    }
+
     /** The learned-word snapshot for [subtype], or null when learning is off / there is no dictionary. */
     private suspend fun learnedSnapshotFor(subtype: Subtype): LearnedSnapshot? =
         dictLangFor(subtype)
