@@ -158,6 +158,11 @@
             android:name="libOpenCL.so"
             android:required="false"/>
 
+        <!-- The same for the Hexagon, Qualcomm's AI processor. -->
+        <uses-native-library
+            android:name="libcdsprpc.so"
+            android:required="false"/>
+
         <!-- Benchmark of the on-device language models. Its own process, so that every run starts cold and a
              crashing GPU driver takes neither the settings nor the keyboard with it. -->
         <service

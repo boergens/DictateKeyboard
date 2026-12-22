@@ -44,7 +44,7 @@ class BenchmarkService : Service() {
                 val result = try {
                     run(config) { done, total -> reply(replyTo, PROGRESS, done, total) }
                 } catch (e: Throwable) {
-                    Log.w(TAG, "${config.model} on ${config.processor} failed", e)
+                    Log.w(TAG, "${config.model} on ${config.label} failed", e)
                     BenchmarkResult(config, error = e.message ?: e.toString())
                 }
                 reply(replyTo, RESULT, json = Json.encodeToString(result))
@@ -74,23 +74,23 @@ class BenchmarkService : Service() {
         val battery = Battery(this)
         val startTemperature = battery.temperature()
 
-        val idle = if (config.typingSeconds > 0) {
-            battery.averageMilliwatts(IDLE_SECONDS) { onProgress(it, IDLE_SECONDS + config.typingSeconds) }
-        } else {
-            null
-        }
+        val seconds = IDLE_SECONDS + config.typingSeconds + REST_SECONDS
+        val idle = if (config.typingSeconds > 0) battery.averageMilliwatts(IDLE_SECONDS) { onProgress(it, seconds) } else null
 
         // Not in the cache folder: the app empties that whenever it starts.
         val kernels = File(noBackupFilesDir, "llm-gpu").apply { mkdirs() }
-        val engine = LanguageModelNative.start(config.gpu, kernels.path.toByteArray()).toString(Charsets.UTF_8)
+        val engine = LanguageModelNative.start(
+            config.processor.ordinal, kernels.path.toByteArray(),
+            applicationInfo.nativeLibraryDir.toByteArray(), config.powerMode.toByteArray(),
+        ).toString(Charsets.UTF_8)
         val loadStart = SystemClock.elapsedRealtimeNanos()
         val model = LanguageModelNative.load(
-            config.path.toByteArray(), config.gpu, config.threads, LanguageModels.HINT.toByteArray(),
+            config.path.toByteArray(), config.threads, LanguageModels.HINT.toByteArray(),
         )
         try {
             // Once for nothing: the first call pays for things that later ones find ready.
             LanguageModelNative.setContext(model, "I".toByteArray())
-            LanguageModelNative.score(model, arrayOf("am".toByteArray(), "was".toByteArray()))
+            LanguageModelNative.choose(model, arrayOf("am".toByteArray(), "was".toByteArray()), FloatArray(2), 1f, -1)
             LanguageModelNative.predict(model, 3, PATHS, STEPS)
             val loadMs = millisSince(loadStart).roundToInt()
 
@@ -99,9 +99,8 @@ class BenchmarkService : Service() {
             val next = ArrayList<Double>()
             var right = 0
             var predicted = 0
-            var logProb = 0.0
             var peakMemory = memoryMb()
-            val power = ArrayList<Int>()
+            val power = if (config.typingSeconds > 0) PowerMeter(battery).apply { start() } else null
             val started = SystemClock.elapsedRealtime()
             val budget = if (config.typingSeconds > 0) config.typingSeconds * 1000L else SPEED_BUDGET_MS
             var typed = 0
@@ -115,23 +114,27 @@ class BenchmarkService : Service() {
                     guesses = LanguageModelNative.predict(model, 3, PATHS, STEPS).map { it.toString(Charsets.UTF_8) }
                 }
                 val candidates = Array(word.candidates.size) { word.candidates[it].toByteArray() }
-                var scores = FloatArray(0)
-                fix += timed { scores = LanguageModelNative.score(model, candidates) }
-                if (scores.indices.maxByOrNull { scores[it] } == 0) right++
+                var choice = FloatArray(0)
+                fix += timed { choice = LanguageModelNative.choose(model, candidates, FloatArray(candidates.size), 1f, -1) }
+                if (choice[0].toInt() == 0) right++
                 if (guesses.any { it.equals(word.word, ignoreCase = true) }) predicted++
-                logProb += scores[0]
                 typed++
                 if (config.typingSeconds > 0) {
-                    power += battery.milliwatts()
-                    onProgress(
-                        IDLE_SECONDS + ((SystemClock.elapsedRealtime() - started) / 1000).toInt(),
-                        IDLE_SECONDS + config.typingSeconds,
-                    )
+                    onProgress(IDLE_SECONDS + ((SystemClock.elapsedRealtime() - started) / 1000).toInt(), seconds)
                     SystemClock.sleep((WORD_PACE_MS - (SystemClock.elapsedRealtime() - wordStart)).coerceAtLeast(0))
                 } else {
                     onProgress(typed, words.size)
                 }
                 if (typed % 20 == 0) peakMemory = maxOf(peakMemory, memoryMb())
+            }
+            val typing = power?.finish()
+            val typedSeconds = ((SystemClock.elapsedRealtime() - started) / 1000).toInt()
+            val endTemperature = battery.temperature()
+            // A processor that is kept awake for the next word costs something between the words, too.
+            val resting = if (power != null) {
+                battery.averageMilliwatts(REST_SECONDS) { onProgress(seconds - REST_SECONDS + it, seconds) }
+            } else {
+                null
             }
             return BenchmarkResult(
                 config = config,
@@ -143,15 +146,18 @@ class BenchmarkService : Service() {
                 next = Timing.of(next),
                 right = right,
                 predicted = predicted,
-                truthLogProb = logProb / typed.coerceAtLeast(1),
+                placement = LanguageModelNative.placement().toString(Charsets.UTF_8),
                 memoryMb = maxOf(peakMemory, memoryMb()),
                 batteryStartC = startTemperature,
-                batteryEndC = battery.temperature(),
+                batteryEndC = endTemperature,
                 headroomEnd = battery.thermalHeadroom(),
                 thermalStatus = battery.thermalStatus(),
                 charging = battery.isCharging(),
                 idleMilliwatts = idle,
-                typingMilliwatts = power.takeIf { it.isNotEmpty() }?.average()?.roundToInt(),
+                typingMilliwatts = typing?.first,
+                restingMilliwatts = resting,
+                typingMilliampereHours = typing?.second,
+                typedSeconds = typedSeconds,
             )
         } finally {
             LanguageModelNative.free(model)
@@ -167,6 +173,32 @@ class BenchmarkService : Service() {
     private fun millisSince(start: Long) = (SystemClock.elapsedRealtimeNanos() - start) / 1e6
 
     private fun memoryMb(): Int = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss / 1024
+
+    /** Reads the battery ten times a second, between the words as well as during them. */
+    private class PowerMeter(private val battery: Battery) {
+        private val samples = ArrayList<Int>()
+        private var chargeBefore = 0L
+        @Volatile private var running = true
+        private val thread = Thread {
+            while (running) {
+                samples += battery.milliwatts()
+                SystemClock.sleep(100)
+            }
+        }
+
+        fun start() {
+            chargeBefore = battery.chargeMicroampereHours()
+            thread.start()
+        }
+
+        /** The average in milliwatts, and the milliampere-hours that were used. */
+        fun finish(): Pair<Int, Double> {
+            running = false
+            thread.join()
+            val used = (chargeBefore - battery.chargeMicroampereHours()) / 1000.0
+            return samples.average().roundToInt() to (used * 10).roundToInt() / 10.0
+        }
+    }
 
     private class Battery(private val context: Context) {
         private val manager = context.getSystemService(BatteryManager::class.java)
@@ -187,6 +219,8 @@ class BenchmarkService : Service() {
             val volts = (status()?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0) / 1000.0
             return (milliamperes * volts).roundToInt()
         }
+
+        fun chargeMicroampereHours(): Long = manager.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
 
         fun averageMilliwatts(seconds: Int, onSecond: (Int) -> Unit): Int {
             val samples = List(seconds) {
@@ -213,6 +247,7 @@ class BenchmarkService : Service() {
         private const val TEXT_ASSET = "llm/benchmark.json"
         private const val SPEED_BUDGET_MS = 40_000L
         private const val IDLE_SECONDS = 15
+        private const val REST_SECONDS = 15
 
         /** One word every 0.75 seconds, 80 words a minute: a fast typist. */
         private const val WORD_PACE_MS = 750L

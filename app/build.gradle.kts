@@ -34,6 +34,10 @@ val projectTargetSdk: String by project
 val projectCompileSdk: String by project
 val projectVersionCode: String by project
 val projectVersionName: String by project
+// Builds that can run the language model on Qualcomm's Hexagon: llama.cpp's own libraries for it go to
+// src/hexagon/jniLibs, which is not committed, and -PprojectHexagon=true packs them. Not in the public
+// releases until it is clear what Qualcomm's terms say about passing them on.
+val withHexagon = providers.gradleProperty("projectHexagon").orNull == "true"
 val projectVersionNameSuffix = projectVersionName.substringAfter("-", "").let { suffix ->
     if (suffix.isNotEmpty()) {
         "-$suffix"
@@ -96,6 +100,7 @@ configure<ApplicationExtension> {
         sourceSets {
             maybeCreate("main").apply {
                 assets.directories += "src/main/assets"
+                if (withHexagon) jniLibs.directories += "src/hexagon/jniLibs"
             }
         }
     }
@@ -106,6 +111,17 @@ configure<ApplicationExtension> {
             // runtime Google Play Service APIs and thus cannot dynamically
             // request to download the language resources for a specific locale.
             enableSplit = false
+        }
+    }
+
+    // The Hexagon opens its half of the code by its path, so it has to be unpacked when the app is installed.
+    // And it is no code for the processor the strip tool knows.
+    packaging {
+        jniLibs {
+            if (withHexagon) {
+                useLegacyPackaging = true
+                keepDebugSymbols += listOf("**/libggml-hexagon.so", "**/libggml-htp-*.so")
+            }
         }
     }
 

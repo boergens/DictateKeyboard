@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.patrickgold.florisboard.ime.nlp.llm.Benchmark
 import dev.patrickgold.florisboard.ime.nlp.llm.BenchmarkConfig
+import dev.patrickgold.florisboard.ime.nlp.llm.Processor
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -34,7 +35,7 @@ class LanguageModelBenchmarkTest {
         assumeTrue("$MODEL is not there", model.length() > 1_000_000)
 
         var progress = 0f
-        val result = Benchmark.run(context, BenchmarkConfig("Tiny", model.path, gpu = false, threads = 2)) { progress = it }
+        val result = Benchmark.run(context, BenchmarkConfig("Tiny", model.path, Processor.CPU, threads = 2)) { progress = it }
         assertNull(result.error)
         assertTrue("Only ${result.words} words were typed", result.words > 100)
         assertNotNull(result.fix)
@@ -46,8 +47,8 @@ class LanguageModelBenchmarkTest {
     @Test
     fun aModelThatCannotBeLoadedIsAnErrorAndNotACrash() = runBlocking {
         val broken = File(context.filesDir, "llm-broken.gguf").apply { writeText("not a model") }
-        val result = Benchmark.run(context, BenchmarkConfig("Broken", broken.path, gpu = false, threads = 2))
-        assertEquals("the model file cannot be loaded", result.error)
+        val result = Benchmark.run(context, BenchmarkConfig("Broken", broken.path, Processor.CPU, threads = 2))
+        assertTrue(result.error, result.error.orEmpty().startsWith("the model file cannot be loaded"))
     }
 
     private companion object {

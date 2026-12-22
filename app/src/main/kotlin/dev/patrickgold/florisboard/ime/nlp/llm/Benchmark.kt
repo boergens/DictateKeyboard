@@ -47,8 +47,11 @@ object Benchmark {
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
-    private val THREADS = listOf(2, 4, 6)
-    private const val TYPING_SECONDS = 120
+    private const val TYPING_SECONDS = 90
+
+    /** Runs per model when nothing fails: speed on the CPU, and typing on it; both on the Hexagon where there is one. */
+    private const val CPU_STEPS = 2
+    private const val NPU_STEPS = 3
     private const val TIMEOUT_MS = 300_000L
 
     private fun reportFile(context: Context) = File(context.filesDir, "llm-benchmark.json")
@@ -67,21 +70,25 @@ object Benchmark {
         val app = context.applicationContext
         val models = LanguageModels.all.filter { LanguageModels.isInstalled(app, it) }
         if (models.isEmpty()) return
-        val steps = models.size * (THREADS.size + 2)
+        val hexagon = hasHexagon(app)
+        val steps = models.size * (CPU_STEPS + if (hexagon) NPU_STEPS else 0)
         _state.value = State(steps = steps, report = emptyReport(app))
         job = scope.launch {
             try {
                 for (model in models) {
                     val path = LanguageModels.file(app, model).path
-                    val configs = THREADS.map { BenchmarkConfig(model.displayName, path, gpu = false, threads = it) } +
-                        BenchmarkConfig(model.displayName, path, gpu = true, threads = 4)
-                    val results = configs.map { measure(app, it) }
-                    // The typing test takes minutes, so only the way one would really run this model gets it.
-                    val best = results.filter { it.error == null && it.words > 0 }.minByOrNull { it.perWord }
-                    if (best != null) {
-                        measure(app, best.config.copy(typingSeconds = TYPING_SECONDS))
+                    // The GPU is left out: on the first phone it was no faster and took half a minute to load.
+                    val cpu = BenchmarkConfig(model.displayName, path, Processor.CPU, threads = 4)
+                    measure(app, cpu)
+                    measure(app, cpu.copy(typingSeconds = TYPING_SECONDS))
+                    if (!hexagon) continue
+                    val npu = BenchmarkConfig(model.displayName, path, Processor.NPU)
+                    if (measure(app, npu).error == null) {
+                        for (mode in listOf("burst", "balanced")) {
+                            measure(app, npu.copy(powerMode = mode, typingSeconds = TYPING_SECONDS))
+                        }
                     } else {
-                        _state.update { it.copy(step = it.step + 1) }
+                        _state.update { it.copy(step = it.step + NPU_STEPS - 1) }
                     }
                 }
             } finally {
@@ -89,6 +96,9 @@ object Benchmark {
             }
         }
     }
+
+    /** Whether this build brings the Hexagon's libraries along (-PprojectHexagon), as files, which it needs. */
+    fun hasHexagon(context: Context): Boolean = File(context.applicationInfo.nativeLibraryDir, "libggml-hexagon.so").isFile
 
     fun stop() {
         job?.cancel()

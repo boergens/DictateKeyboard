@@ -5,16 +5,25 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.math.roundToInt
 
+/** Where a model runs. The native side knows them by their ordinal. */
+enum class Processor { CPU, GPU, NPU }
+
 /** One run: a model on one processor. [typingSeconds] > 0 types at a human pace to measure heat and power. */
 @Serializable
 data class BenchmarkConfig(
     val model: String,
     val path: String,
-    val gpu: Boolean,
-    val threads: Int,
+    val processor: Processor,
+    val threads: Int = 4,
+    /** How eagerly the Hexagon runs. */
+    val powerMode: String = "burst",
     val typingSeconds: Int = 0,
 ) {
-    val processor: String get() = if (gpu) "GPU" else "CPU ×$threads"
+    val label: String get() = when (processor) {
+        Processor.CPU -> "CPU ×$threads"
+        Processor.GPU -> "GPU"
+        Processor.NPU -> "Hexagon, $powerMode"
+    }
 }
 
 /** Milliseconds. */
@@ -45,15 +54,21 @@ data class BenchmarkResult(
     /** How often the model's favourite was the word that was meant: the same on every processor, or it miscalculates. */
     val right: Int = 0,
     val predicted: Int = 0,
-    val truthLogProb: Double = 0.0,
+    /** Which layers went to the processor that was asked for. */
+    val placement: String = "",
     val memoryMb: Int = 0,
     val batteryStartC: Double = 0.0,
     val batteryEndC: Double = 0.0,
     val headroomEnd: Double? = null,
     val thermalStatus: Int = 0,
     val charging: Boolean = false,
+    /** What the phone draws before the model is loaded, while typing, and with the model loaded but nothing to do. */
     val idleMilliwatts: Int? = null,
     val typingMilliwatts: Int? = null,
+    val restingMilliwatts: Int? = null,
+    /** What the battery's own meter counted while typing, as a check on the average above. */
+    val typingMilliampereHours: Double? = null,
+    val typedSeconds: Int = 0,
 ) {
     /** What typing one word costs all together. */
     val perWord: Double get() = (read?.median ?: 0.0) + (fix?.median ?: 0.0) + (next?.median ?: 0.0)
@@ -72,23 +87,27 @@ data class BenchmarkReport(
     fun toMarkdown(withDetails: Boolean): String = buildString {
         appendLine("**$device** ($soc, $ramMb MB RAM), Android $android, app $app")
         appendLine()
-        appendLine("| model | on | fix ms | next ms | read ms | right | predicted | load s | MB | °C | mW idle → typing |")
+        appendLine("| model | on | fix ms | next ms | read ms | right | predicted | load s | MB | °C | mW idle → typing → loaded |")
         appendLine("|---|---|---|---|---|---|---|---|---|---|---|")
         for (r in results) {
             val name = r.config.model + if (r.config.typingSeconds > 0) ", typing" else ""
             if (r.error != null) {
-                appendLine("| $name | ${r.config.processor} | ${r.error.replace('|', '/').replace('\n', ' ')} | | | | | | | | |")
+                appendLine("| $name | ${r.config.label} | ${r.error.replace('|', '/').replace('\n', ' ')} | | | | | | | | |")
                 continue
             }
-            val power = if (r.typingMilliwatts != null) "${r.idleMilliwatts} → ${r.typingMilliwatts}" + (if (r.charging) " (charging)" else "") else ""
+            val power = if (r.typingMilliwatts != null) "${r.idleMilliwatts} → ${r.typingMilliwatts} → ${r.restingMilliwatts}, ${r.typingMilliampereHours} mAh in ${r.typedSeconds} s" + (if (r.charging) " (charging)" else "") else ""
             appendLine(
-                "| $name | ${r.config.processor} | ${r.fix?.median} (${r.fix?.p90}) | ${r.next?.median} (${r.next?.p90}) " +
+                "| $name | ${r.config.label} | ${r.fix?.median} (${r.fix?.p90}) | ${r.next?.median} (${r.next?.p90}) " +
                     "| ${r.read?.median} (${r.read?.p90}) | ${r.right}/${r.words} | ${r.predicted}/${r.words} | ${r.loadMs / 1000.0} " +
                     "| ${r.memoryMb} | ${r.batteryStartC} → ${r.batteryEndC} | $power |",
             )
         }
         appendLine()
         appendLine("Median, and in brackets what nine out of ten stay under.")
+        for (r in results.filter { it.config.processor == Processor.NPU && it.error == null }.take(1)) {
+            appendLine()
+            appendLine("Hexagon: " + r.placement.trim().replace(Regex("\\s*\\n\\s*"), "; ").take(400))
+        }
         if (withDetails) {
             appendLine()
             appendLine("```json")

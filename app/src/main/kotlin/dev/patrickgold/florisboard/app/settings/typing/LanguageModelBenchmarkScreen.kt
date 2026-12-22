@@ -107,7 +107,7 @@ fun LanguageModelBenchmarkScreen() = FlorisScreen {
                 Text(
                     stringRes(
                         if (running.typingSeconds > 0) R.string.llm_benchmark__running_typing else R.string.llm_benchmark__running,
-                        "step" to state.step, "steps" to state.steps, "model" to running.model, "processor" to running.processor,
+                        "step" to state.step, "steps" to state.steps, "model" to running.model, "processor" to running.label,
                     ),
                 )
                 LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
@@ -170,7 +170,7 @@ fun LanguageModelBenchmarkScreen() = FlorisScreen {
 
 @Composable
 private fun title(result: BenchmarkResult): String {
-    val name = "${result.config.model}, ${result.config.processor}"
+    val name = "${result.config.model}, ${result.config.label}"
     return if (result.config.typingSeconds > 0) stringRes(R.string.llm_benchmark__result_typing, "name" to name) else name
 }
 
@@ -186,6 +186,7 @@ private fun summary(result: BenchmarkResult): String {
     return speed + "\n" + stringRes(
         if (result.charging) R.string.llm_benchmark__result_power_charging else R.string.llm_benchmark__result_power,
         "idle" to result.idleMilliwatts.toString(), "typing" to result.typingMilliwatts,
+        "resting" to result.restingMilliwatts.toString(),
         "from" to result.batteryStartC, "to" to result.batteryEndC,
     )
 }
