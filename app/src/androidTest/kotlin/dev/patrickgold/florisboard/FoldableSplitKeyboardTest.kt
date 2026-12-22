@@ -2,17 +2,17 @@ package dev.patrickgold.florisboard
 
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
-import android.view.WindowInsets
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.patrickgold.florisboard.ime.text.key.KeyCode
 import dev.patrickgold.florisboard.ime.text.keyboard.TextKey
 import dev.patrickgold.florisboard.ime.text.keyboard.TextKeyboard
-import dev.patrickgold.florisboard.ime.window.ImeWindowProps
 import dev.patrickgold.florisboard.testing.TypingTestActivity
 import java.io.File
 import org.junit.After
@@ -38,6 +38,7 @@ class FoldableSplitKeyboardTest {
     private val keyboardManager by context.keyboardManager()
     private lateinit var activity: TypingTestActivity
     private var screen = INNER_SCREEN
+    private var origin = Offset.Zero
 
     private val controller get() = checkNotNull(FlorisImeService.windowControllerOrNull()) { "The keyboard is not running" }
     private val keyboard get() = keyboardManager.activeEvaluator.value.keyboard as TextKeyboard
@@ -56,6 +57,7 @@ class FoldableSplitKeyboardTest {
         waitFor("the keyboard to show") {
             FlorisImeService.windowControllerOrNull() != null && keysAreLaidOut()
         }
+        settle()
     }
 
     @After
@@ -89,6 +91,7 @@ class FoldableSplitKeyboardTest {
 
         setScreen(COVER_SCREEN)
         waitFor("a whole keyboard on the cover screen") { spaceBars().size == 1 && keysAreLaidOut() }
+        settle()
         assertEquals(0.dp, controller.activeWindowSpec.value.splitGap)
         type("folded")
         waitFor("the text on the cover screen") { text() == "folded" }
@@ -104,6 +107,7 @@ class FoldableSplitKeyboardTest {
             instrumentation.runOnMainSync { controller.actions.toggleSplitLayout() }
         }
         waitFor("split = $split") { (spaceBars().size == 2) == split && keysAreLaidOut() }
+        settle()
     }
 
     /** The keys on the screen. A layout also holds keys that are hidden in this field, and those have no width. */
@@ -126,16 +130,8 @@ class FoldableSplitKeyboardTest {
 
     /** Presses a key in the middle, at the place on the screen where it is drawn. */
     private fun tap(key: TextKey) {
-        val window = checkNotNull(controller.activeWindowInsets.value).boundsPx
-        val density = context.resources.displayMetrics.density
-        // The keys end where the window does, minus the navigation bar and the keyboard's own padding.
-        val navigationBar = activity.window.decorView.rootWindowInsets
-            .getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom
-        val props = controller.activeWindowSpec.value.props as ImeWindowProps.Fixed
-        val padding = props.paddingBottom.value.coerceAtLeast(0f) * density
-        val keyboardTop = window.bottom - navigationBar - padding - keys().maxOf { it.visibleBounds.bottom }
-        val x = window.left + props.paddingLeft.value.coerceAtLeast(0f) * density + key.visibleBounds.center.x
-        val y = keyboardTop + key.visibleBounds.center.y
+        val x = origin.x + key.visibleBounds.center.x
+        val y = origin.y + key.visibleBounds.center.y
 
         val down = SystemClock.uptimeMillis()
         for ((action, time) in listOf(MotionEvent.ACTION_DOWN to down, MotionEvent.ACTION_UP to down + 40)) {
@@ -144,6 +140,36 @@ class FoldableSplitKeyboardTest {
             event.recycle()
         }
         SystemClock.sleep(80)
+    }
+
+    /** Waits until the keyboard stands still, and finds out where on the screen it is. */
+    private fun settle() {
+        var before: Pair<Offset, Float>? = null
+        waitFor("the keyboard to stand still") {
+            SystemClock.sleep(400)
+            val now = findOrigin()?.let { it to keys().maxOf { key -> key.visibleBounds.bottom } }
+            (now != null && now == before).also { before = now }
+        }
+        origin = checkNotNull(before).first
+    }
+
+    /**
+     * Where the keys' own coordinates begin, read off the picture: the enter key is the last thing at the
+     * bottom of the right half that has the accent colour. So the keys are pressed where they are seen,
+     * whatever the layout believes.
+     */
+    private fun findOrigin(): Offset? {
+        val picture = instrumentation.uiAutomation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
+        val half = picture.width / 2
+        val row = IntArray(half)
+        fun accents(y: Int): List<Int> {
+            picture.getPixels(row, 0, half, picture.width - half, y, half, 1)
+            return row.indices.filter { Color.red(row[it]) < 90 && Color.green(row[it]) > 150 && Color.blue(row[it]) > 200 }
+        }
+        val bottom = (picture.height - 1 downTo 0).firstOrNull { accents(it).size > 60 } ?: return null
+        val right = (bottom - 40..bottom).maxOf { accents(it).maxOrNull() ?: 0 } + picture.width - half
+        val enter = keys().firstOrNull { it.computedData.code == KeyCode.ENTER } ?: return null
+        return Offset(right + 1 - enter.visibleBounds.right, bottom + 1 - enter.visibleBounds.bottom)
     }
 
     private fun text(): String {
