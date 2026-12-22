@@ -124,6 +124,10 @@ WordModel::WordModel(const WordModelParams & params) : impl(new Impl) {
     mp.n_gpu_layers = params.gpu || params.device ? 999 : 0;
     ggml_backend_dev_t devices[] = { params.device, nullptr };
     if (params.device) mp.devices = devices;
+    // Left to itself, llama.cpp copies the file into memory when the device cannot use it in place, and with it
+    // what stays on the CPU: two of Gemma's three gigabytes are tables of which a word needs a few rows. Read
+    // from the file instead, they take only what is used, and the system can have that back.
+    mp.load_mode = LLAMA_LOAD_MODE_MMAP;
     m.model = llama_model_load_from_file(params.path.c_str(), mp);
     if (!m.model) fail("the model file cannot be loaded");
     m.vocab = llama_model_get_vocab(m.model);
