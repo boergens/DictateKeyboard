@@ -153,7 +153,7 @@ abstract class TypingTest {
         val deadline = SystemClock.uptimeMillis() + 20_000
         while (!runCatching(condition).getOrDefault(false)) {
             if (SystemClock.uptimeMillis() > deadline) {
-                screenshot("failed")
+                screenshot("failed-" + what.filter { it.isLetterOrDigit() || it == ' ' }.take(40).trim().replace(' ', '-'))
                 throw AssertionError("Waited in vain for $what")
             }
             SystemClock.sleep(100)

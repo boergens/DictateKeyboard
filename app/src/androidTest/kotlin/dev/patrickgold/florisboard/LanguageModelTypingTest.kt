@@ -104,7 +104,6 @@ class LanguageModelTypingTest : TypingTest() {
                 .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(context.packageName)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         )
-        fun shown(text: String) = instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)?.firstOrNull()
         waitFor("the entry in the log") { shown("you took it back") != null }
         generateSequence(shown("you took it back")) { it.parent }.first { it.isClickable }.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         waitFor("its story") { shown("as typed, but in no dictionary") != null }
@@ -130,6 +129,13 @@ class LanguageModelTypingTest : TypingTest() {
         type("upon")
         tap(spaceBars().first())
         waitFor("the text, which is now \"${text()}\"") { text() == "once upon " }
+    }
+
+    /** The part of the window in front that says [text]. Looked for by hand, because Compose does not answer when asked for a text. */
+    private fun shown(text: String): AccessibilityNodeInfo? {
+        fun find(node: AccessibilityNodeInfo): AccessibilityNodeInfo? =
+            if (node.text?.contains(text) == true) node else (0 until node.childCount).firstNotNullOfOrNull { i -> node.getChild(i)?.let(::find) }
+        return instrumentation.uiAutomation.rootInActiveWindow?.let(::find)
     }
 
     private companion object {
