@@ -249,7 +249,8 @@ sealed class ImeWindowConstraints(rootInsets: ImeInsets.Root) {
                     ImeFormFactor.Type.DESKTOP,
                     ImeFormFactor.Type.LARGE_TABLET -> 380.dp
                     ImeFormFactor.Type.TABLET_LANDSCAPE -> 360.dp
-                    ImeFormFactor.Type.TABLET_PORTRAIT -> 340.dp
+                    // An unfolded foldable is held at its edges like a phone, and has less width to give.
+                    ImeFormFactor.Type.TABLET_PORTRAIT -> if (rootBounds.height < 900.dp) 300.dp else 340.dp
                     ImeFormFactor.Type.PHONE_LANDSCAPE -> 320.dp
                     ImeFormFactor.Type.PHONE_PORTRAIT -> 300.dp
                 }
