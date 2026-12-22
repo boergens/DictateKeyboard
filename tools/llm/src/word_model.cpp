@@ -128,6 +128,7 @@ WordModel::WordModel(const WordModelParams & params) : impl(new Impl) {
     // what stays on the CPU: two of Gemma's three gigabytes are tables of which a word needs a few rows. Read
     // from the file instead, they take only what is used, and the system can have that back.
     mp.load_mode = LLAMA_LOAD_MODE_MMAP;
+    mp.lazy_mode = LLAMA_LAZY_MODE_ON; // and the largest table row by row, without reading ahead
     m.model = llama_model_load_from_file(params.path.c_str(), mp);
     if (!m.model) fail("the model file cannot be loaded");
     m.vocab = llama_model_get_vocab(m.model);
