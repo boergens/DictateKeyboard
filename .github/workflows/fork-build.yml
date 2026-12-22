@@ -111,7 +111,8 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
       # One for each job: they need different libraries, and a shared one only ever holds those of the job that
       # finishes first. The others then fetch theirs on every run, until the server has had enough (429).
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: gradle-cache
         with:
           path: |
             ~/.gradle/caches
@@ -123,6 +124,15 @@ jobs:
           name: native
           path: app
       - run: ./gradlew --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
+      # Right away, and not at the end of the job as actions/cache would: that saves nothing when a test fails,
+      # and the next run has to fetch everything again.
+      - uses: actions/cache/save@v4
+        if: steps.gradle-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
       # Not while the app is being built: starved of the processor, Android decides that its own system
       # process hangs, and says so in a dialog on top of everything.
       - name: Start the emulator
@@ -167,8 +177,9 @@ jobs:
       - name: Collect the screenshots
         if: always()
         run: |
-          adb pull /sdcard/Android/data/io.github.boergens.keyboard.debug/files/screenshots screenshots || true
-          adb logcat -d > logcat.txt || true
+          # adb waits for ever for an emulator that has not started.
+          timeout 120 adb pull /sdcard/Android/data/io.github.boergens.keyboard.debug/files/screenshots screenshots || true
+          timeout 60 adb logcat -d > logcat.txt || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
