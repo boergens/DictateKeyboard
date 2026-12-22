@@ -689,6 +689,10 @@ private class TextKeyboardLayoutController(
             // dead-centre one. Consumed when the resulting character reaches the editor.
             if (key.computedData.type == KeyType.CHARACTER) {
                 TouchTrace.pendingTap(event.getX(pointer.index), event.getY(pointer.index))
+                TouchTrace.pendingContact(
+                    event.getTouchMajor(pointer.index), event.getTouchMinor(pointer.index),
+                    event.getOrientation(pointer.index), event.eventTime,
+                )
             }
             pointer.pressedKeyInfo = inputEventDispatcher.sendDown(
                 data = key.computedData,
@@ -819,6 +823,12 @@ private class TextKeyboardLayoutController(
 
         val initialKey = pointer.initialKey
         val activeKey = pointer.activeKey
+        if (activeKey?.computedData?.type == KeyType.CHARACTER) {
+            // The index may have moved on: a finger is also let go when the next one comes down.
+            event.findPointerIndex(pointer.id).takeIf { it >= 0 }?.let { i ->
+                TouchTrace.growPendingContact(event.getTouchMajor(i), event.getTouchMinor(i), event.getOrientation(i))
+            }
+        }
         if (initialKey != null && activeKey != null) {
             activeKey.isPressed = false
             if (popupUiController.isSuitableForPopups(activeKey)) {

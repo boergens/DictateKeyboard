@@ -37,6 +37,8 @@ object KeyProximityInfo {
         private val codes: IntArray,
         private val xs: FloatArray,
         private val ys: FloatArray,
+        /** The keys as they are drawn, the ones without a letter included. */
+        val boxes: List<KeyBox> = emptyList(),
     ) {
         val size: Int get() = codes.size
 
@@ -101,6 +103,9 @@ object KeyProximityInfo {
         }
     }
 
+    /** Where a key is drawn, in key-width units. */
+    class KeyBox(val code: Int, val left: Float, val top: Float, val width: Float, val height: Float)
+
     @Volatile
     private var layout: Layout? = null
 
@@ -135,7 +140,11 @@ object KeyProximityInfo {
         }
         if (codes.isEmpty()) return
         keyWidthPx = width
-        layout = Layout(codes.toIntArray(), xs.toFloatArray(), ys.toFloatArray())
+        val boxes = keys.filter { it.isVisible && it.visibleBounds.width > 0f }.map { key ->
+            val bounds = key.visibleBounds
+            KeyBox(key.computedData.code, bounds.left / width, bounds.top / width, bounds.width / width, bounds.height / width)
+        }
+        layout = Layout(codes.toIntArray(), xs.toFloatArray(), ys.toFloatArray(), boxes)
     }
 
     /** True once a layout has been captured and distances can be computed. */

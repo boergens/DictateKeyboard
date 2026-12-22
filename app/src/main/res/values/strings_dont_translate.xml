@@ -68,9 +68,13 @@
     <string name="decision_log__title" translatable="false">Decision log</string>
     <string name="decision_log__entry_summary" translatable="false">See how the last words came about</string>
     <string name="decision_log__keep" translatable="false">Keep a log</string>
-    <string name="decision_log__keep_summary" translatable="false">Remembers the last 300 words you typed and how each was decided. Only on this phone, and never in password fields or incognito mode.</string>
+    <string name="decision_log__keep_summary" translatable="false">Remembers the last 300 words you typed, where and when your finger came down for each letter, and how the word was decided. Only on this phone, and never in password fields or incognito mode.</string>
     <string name="decision_log__only_doubts" translatable="false">Only words that were in doubt</string>
     <string name="decision_log__empty" translatable="false">Nothing yet. Switch the log on, type something, and come back.</string>
+    <string name="decision_log__replay" translatable="false">Replay</string>
+    <string name="decision_log__legend_area" translatable="false">Shaded: what your finger covered. Dot: the point that counted.</string>
+    <string name="decision_log__legend_point" translatable="false">Dot: the point that counted. How much your finger covered was not reported.</string>
+    <string name="decision_log__legend_meant" translatable="false">Arrow: to the key the new word has there.</string>
     <string name="decision_log__copy" translatable="false">Copy</string>
     <string name="decision_log__copied" translatable="false">Copied</string>
     <string name="decision_log__share" translatable="false">Share all shown</string>

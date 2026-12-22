@@ -2,6 +2,7 @@ package dev.patrickgold.florisboard.ime.nlp.llm
 
 import dev.patrickgold.florisboard.ime.nlp.latin.EvalKeyboard
 import dev.patrickgold.florisboard.ime.nlp.latin.KeyProximityInfo
+import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
 import dev.patrickgold.florisboard.ime.nlp.llm.LoggedWord.Outcome
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -9,8 +10,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 class DecisionLogTest {
     /** Presses the middle of every key of [word], except that [towards] moves some of them to another key by a part of the way. */
@@ -118,8 +117,68 @@ class DecisionLogTest {
         assertTrue(DecisionLog.undone(unrelated, "timr", "time") === unrelated)
     }
 
+    private val keyboard = LoggedKeyboard(
+        EvalKeyboard.centres.map { (char, at) -> LoggedKeyboard.Key(char.code, at.first - 0.45f, at.second - 0.5f, 0.9f, 1f) },
+    )
+    private val drawn = timr.copy(keyboard = keyboard)
+
     @Test
-    fun `an entry comes back from the file as it was`() {
-        assertEquals(listOf(timr), Json.decodeFromString<List<LoggedWord>>(Json.encodeToString(listOf(timr))))
+    fun `an entry comes back from the file as it was, its keyboard included`() {
+        val words = listOf(drawn, timr.copy(time = 1), drawn.copy(time = 2))
+        val text = DecisionLog.encode(words)
+        assertEquals(words, DecisionLog.decode(text))
+        assertEquals(1, Regex("\"keyboards\"").findAll(text).count())
+        assertEquals(keyboard.keys.size, Regex("\"width\"").findAll(text).count(), "The keyboard is in the file more than once")
+    }
+
+    @Test
+    fun `a file from before there were pictures is still read`() {
+        val old = """[{"time":5,"typed":"timr","result":"time","outcome":"CHANGED","taps":[{"key":"t","distance":0.1,"neighbour":"r","neighbourDistance":0.9}]}]"""
+        val word = DecisionLog.decode(old).single()
+        assertEquals("timr → time", word.headline())
+        assertNull(word.keyboard)
+        assertNull(word.taps.single().x)
+        assertEquals(emptyMap(), word.meantKeys())
+    }
+
+    @Test
+    fun `every entry has a time of its own`() {
+        val words = listOf(5L, 5L, 3L).fold(emptyList<LoggedWord>()) { words, time -> DecisionLog.added(words, drawn.copy(time = time)) }
+        assertEquals(listOf(7L, 6L, 5L), words.map { it.time })
+    }
+
+    @Test
+    fun `a press keeps its place, its size and its moment`() {
+        val contacts = listOf(TouchTrace.Contact(0.8f, 0.6f, 0.3f, 1000), null, TouchTrace.Contact(0f, 0f, 0f, 1210))
+        val (t, i, m) = LoggedTap.of("tim", press("tim"), EvalKeyboard.layout, contacts)
+        assertEquals(EvalKeyboard.centres.getValue('t'), t.x to t.y)
+        assertEquals(listOf(0.8f, 0.6f, 0.3f, 0), listOf(t.major, t.minor, t.angle, t.at))
+        assertEquals(listOf(null, null), listOf(i.major, i.at))
+        // A phone that does not say how large the contact was reports zero.
+        assertEquals(listOf(null, null, 210), listOf(m.major, m.minor, m.at))
+    }
+
+    @Test
+    fun `the key that was meant is the one the result has in that place`() {
+        assertEquals(mapOf(3 to 'e'), drawn.meantKeys().mapValues { it.value.code.toChar() })
+        assertEquals(emptyMap(), drawn.copy(result = "timer").meantKeys(), "The letters do not line up")
+        assertEquals(emptyMap(), timr.meantKeys(), "There is no keyboard")
+        // Swapped letters are no slip of the finger, and an accent is no other key.
+        val swapped = LoggedWord(0, "tiem", "time", Outcome.CHANGED, LoggedTap.of("tiem", press("tiem"), EvalKeyboard.layout), keyboard = keyboard)
+        assertEquals(emptyMap(), swapped.meantKeys())
+        val accent = LoggedWord(0, "schon", "schön", Outcome.CHANGED, LoggedTap.of("schon", press("schon"), EvalKeyboard.layout), keyboard = keyboard)
+        assertEquals(emptyMap(), accent.meantKeys())
+        val capital = LoggedWord(0, "Rnd", "End", Outcome.CHANGED, LoggedTap.of("Rnd", press("rnd"), EvalKeyboard.layout), keyboard = keyboard)
+        assertEquals(mapOf(0 to 'e'), capital.meantKeys().mapValues { it.value.code.toChar() })
+    }
+
+    @Test
+    fun `the replay keeps the rhythm, but slows it down and shortens the pauses`() {
+        val times = ReplayTimes(listOf(0, 100, 120, 5000, null).map { LoggedTap("a", at = it) })
+        assertEquals(listOf(300, 250, 900, 450), times.presses.zipWithNext { a, b -> b - a })
+        assertEquals(0, times.lettersAt(0f))
+        assertEquals(2, times.lettersAt(times.presses[1].toFloat()))
+        assertEquals(5, times.lettersAt(times.outcome.toFloat()))
+        assertTrue(times.end > times.outcome)
     }
 }

@@ -37,6 +37,7 @@ object TouchTrace {
     private val chars = StringBuilder(MAX_LENGTH)
     private val xs = FloatArray(MAX_LENGTH)
     private val ys = FloatArray(MAX_LENGTH)
+    private val contacts = arrayOfNulls<Contact>(MAX_LENGTH)
 
     // Position of the touch-down that is about to produce a character, in key-width units. Set when a key
     // is pressed and consumed when the resulting character is committed, so the coordinate travels with the
@@ -44,6 +45,14 @@ object TouchTrace {
     private var pendingX = EXACT
     private var pendingY = EXACT
     private var hasPending = false
+    private var pendingContact: Contact? = null
+
+    /**
+     * How the finger lay on the glass: the length and width of the area it covered, in key widths, 0 where the
+     * phone does not say; how far that area is turned clockwise from upright, in radians; and when it came down.
+     * Nothing is decided by it. It is there for the decision log to show.
+     */
+    data class Contact(val major: Float, val minor: Float, val angle: Float, val time: Long)
 
     /**
      * Whether [xs]/[ys] still line up with [chars].
@@ -67,6 +76,21 @@ object TouchTrace {
         pendingX = p[0]
         pendingY = p[1]
         hasPending = true
+    }
+
+    /** What there is to know about the finger behind the tap just announced by [pendingTap], sizes in pixels. */
+    @Synchronized
+    fun pendingContact(majorPx: Float, minorPx: Float, angle: Float, time: Long) {
+        val size = KeyProximityInfo.normalize(majorPx, minorPx)
+        pendingContact = Contact(size?.get(0) ?: 0f, size?.get(1) ?: 0f, angle, time)
+    }
+
+    /** The finger is being lifted. It is flattest somewhere in between, so the larger of the two areas counts. */
+    @Synchronized
+    fun growPendingContact(majorPx: Float, minorPx: Float, angle: Float) {
+        val before = pendingContact ?: return
+        val size = KeyProximityInfo.normalize(majorPx, minorPx) ?: return
+        if (size[0] > before.major) pendingContact = Contact(size[0], size[1], angle, before.time)
     }
 
     /**
@@ -101,13 +125,16 @@ object TouchTrace {
             // because it is what proves the word was typed; only the coordinates are gone from here on.
             coordsValid = false
         }
+        contacts[i] = pendingContact
         hasPending = false
+        pendingContact = null
     }
 
     /** A backspace removed the last character; drop its evidence so the trace stays aligned. */
     @Synchronized
     fun pop() {
         hasPending = false
+        pendingContact = null
         if (chars.isNotEmpty()) chars.setLength(chars.length - 1)
     }
 
@@ -116,6 +143,7 @@ object TouchTrace {
     fun reset() {
         chars.setLength(0)
         hasPending = false
+        pendingContact = null
         coordsValid = true
     }
 
@@ -137,6 +165,11 @@ object TouchTrace {
         }
         return true
     }
+
+    /** The [Contact] behind every character of [word], or null when the trace does not describe that word. */
+    @Synchronized
+    fun contactsFor(word: String): List<Contact?>? =
+        if (wasFullyTyped(word)) contacts.take(word.length) else null
 
     /**
      * Tap positions for [word], or null when the trace does not describe exactly that word (and the caller

@@ -79,14 +79,28 @@ abstract class TypingTest {
 
     protected fun type(word: String) = word.forEach { char -> tap(keys().first { it.computedData.code == char.code }) }
 
-    /** Presses a key in the middle, at the place on the screen where it is drawn. */
-    protected fun tap(key: TextKey) {
-        val x = origin.x + key.visibleBounds.center.x
-        val y = origin.y + key.visibleBounds.center.y
+    /**
+     * Presses a key in the middle, at the place on the screen where it is drawn, or so many widths of a key
+     * beside it. The finger covers an upright oval, a little turned as a right thumb's would be.
+     */
+    protected fun tap(key: TextKey, beside: Float = 0f) {
+        val width = key.visibleBounds.width
+        val finger = MotionEvent.PointerCoords().apply {
+            x = origin.x + key.visibleBounds.center.x + beside * width
+            y = origin.y + key.visibleBounds.center.y
+            pressure = 1f
+            size = 0.1f
+            touchMajor = FINGER_LENGTH * width
+            touchMinor = 0.6f * width
+            orientation = -0.4f
+        }
+        val pointer = MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_FINGER }
 
         val down = SystemClock.uptimeMillis()
         for ((action, time) in listOf(MotionEvent.ACTION_DOWN to down, MotionEvent.ACTION_UP to down + 40)) {
-            val event = MotionEvent.obtain(down, time, action, x, y, 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+            val event = MotionEvent.obtain(
+                down, time, action, 1, arrayOf(pointer), arrayOf(finger), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
+            )
             assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true))
             event.recycle()
         }
@@ -163,6 +177,9 @@ abstract class TypingTest {
     protected data class Screen(val width: Int, val height: Int, val dpi: Int)
 
     protected companion object {
+        /** In widths of a key. */
+        const val FINGER_LENGTH = 0.8f
+
         // A Galaxy Z Fold: the square-ish inner screen and the tall, narrow one outside.
         val INNER_SCREEN = Screen(1968, 2184, 420)
         val COVER_SCREEN = Screen(1080, 2520, 420)

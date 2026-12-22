@@ -1,9 +1,12 @@
 package dev.patrickgold.florisboard.ime.nlp.llm
 
 import android.content.Context
+import dev.patrickgold.florisboard.ime.nlp.latin.DictFold
 import dev.patrickgold.florisboard.ime.nlp.latin.KeyProximityInfo
+import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
 import java.io.File
 import java.util.Locale
+import kotlin.math.hypot
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,12 +19,31 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-/** One key press: which key it counted as, and how far from the middle of it and of the next nearest key it was. */
+/**
+ * One key press: which key it counted as, and how far from the middle of it and of the next nearest key it was.
+ * All lengths are in widths of a key.
+ */
 @Serializable
-data class LoggedTap(val key: String, val distance: Float? = null, val neighbour: String? = null, val neighbourDistance: Float? = null) {
+data class LoggedTap(
+    val key: String,
+    val distance: Float? = null,
+    val neighbour: String? = null,
+    val neighbourDistance: Float? = null,
+    /** Where on the [LoggedKeyboard] it was. */
+    val x: Float? = null,
+    val y: Float? = null,
+    /** The length and the width of what the finger covered, null if the phone does not say. */
+    val major: Float? = null,
+    val minor: Float? = null,
+    /** How far that is turned clockwise from upright, in radians. */
+    val angle: Float = 0f,
+    /** Milliseconds since the first press of the word. */
+    val at: Int? = null,
+) {
     /** Whether the finger was nearly as close to the neighbour, which makes a slip likely. Halfway the two are equal. */
     val isClose: Boolean get() = distance != null && neighbourDistance != null && neighbourDistance - distance < 0.35f
 
@@ -29,12 +51,19 @@ data class LoggedTap(val key: String, val distance: Float? = null, val neighbour
         private const val NEIGHBOURS = 8
 
         /** [points] as [dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace] keeps them, in widths of a key. */
-        internal fun of(word: String, points: FloatArray?, layout: KeyProximityInfo.Layout?): List<LoggedTap> = word.mapIndexed { i, char ->
+        internal fun of(
+            word: String,
+            points: FloatArray?,
+            layout: KeyProximityInfo.Layout?,
+            contacts: List<TouchTrace.Contact?>? = null,
+        ): List<LoggedTap> = word.mapIndexed { i, char ->
+            val contact = contacts?.getOrNull(i)
+            val at = contacts?.firstNotNullOfOrNull { it }?.let { first -> contact?.let { (it.time - first.time).toInt() } }
             val x = points?.getOrNull(i * 2) ?: Float.NaN
             val y = points?.getOrNull(i * 2 + 1) ?: Float.NaN
             val own = layout?.indexOf(char) ?: -1
             // No position: a long press, a hardware key, or a word that was not typed in one go.
-            if (layout == null || own < 0 || x.isNaN() || y.isNaN()) return@mapIndexed LoggedTap(char.toString())
+            if (layout == null || own < 0 || x.isNaN() || y.isNaN()) return@mapIndexed LoggedTap(char.toString(), at = at)
             // The nearest other letter: what is next to it may be a comma, or the same key on the other half.
             val nearest = IntArray(NEIGHBOURS).let { out -> out.take(layout.nearestKeys(x, y, out)) }
             val other = nearest.firstOrNull { layout.codeAt(it) != layout.codeAt(own) && Character.isLetter(layout.codeAt(it)) }
@@ -43,8 +72,31 @@ data class LoggedTap(val key: String, val distance: Float? = null, val neighbour
                 distance = sqrt(layout.sqDistance(own, x, y)),
                 neighbour = other?.let { layout.codeAt(it).toChar().toString() },
                 neighbourDistance = other?.let { sqrt(layout.sqDistance(it, x, y)) },
+                x = x,
+                y = y,
+                major = contact?.major?.takeIf { it > 0f },
+                minor = contact?.minor?.takeIf { it > 0f },
+                angle = contact?.angle ?: 0f,
+                at = at,
             )
         }
+    }
+}
+
+/** The keys as they were drawn, and as autocorrect knew them, when a word was typed. */
+@Serializable
+data class LoggedKeyboard(val keys: List<Key>) {
+    @Serializable
+    data class Key(val code: Int, val left: Float, val top: Float, val width: Float, val height: Float) {
+        val centerX: Float get() = left + width / 2
+        val centerY: Float get() = top + height / 2
+    }
+
+    fun find(char: Char): Key? = keys.firstOrNull { it.code == char.lowercaseChar().code || it.code == char.uppercaseChar().code }
+
+    companion object {
+        internal fun of(layout: KeyProximityInfo.Layout?): LoggedKeyboard? = layout?.boxes?.takeIf { it.isNotEmpty() }
+            ?.let { boxes -> LoggedKeyboard(boxes.map { Key(it.code, it.left, it.top, it.width, it.height) }) }
     }
 }
 
@@ -53,6 +105,9 @@ data class LoggedTap(val key: String, val distance: Float? = null, val neighbour
 data class LoggedChoice(val word: String, val fingers: Float, val score: Float? = null) {
     val sentence: Float? get() = score?.minus(fingers)
 }
+
+/** No finger misses a key by more, in widths of a key. */
+private const val SLIP = 1.8f
 
 /** What became of a word when it ended, and why. */
 @Serializable
@@ -75,6 +130,9 @@ data class LoggedWord(
     /** Where in the strip it was taken from, counting from one. */
     val position: Int? = null,
     val undone: Boolean = false,
+    @Transient val keyboard: LoggedKeyboard? = null,
+    /** Which of the keyboards in the file is [keyboard]. */
+    internal val keyboardAt: Int = -1,
 ) {
     enum class Outcome {
         /** The model found a better word and was sure enough. */
@@ -92,6 +150,18 @@ data class LoggedWord(
     }
 
     val isInDoubt: Boolean get() = outcome != Outcome.NO_DOUBT && !(outcome == Outcome.ENGINE && typed == result)
+
+    /** The keys that [result] says were meant, by the place in the word of the press that missed them. */
+    fun meantKeys(): Map<Int, LoggedKeyboard.Key> {
+        if (keyboard == null || result.length != typed.length) return emptyMap()
+        return typed.indices.mapNotNull { i ->
+            val wanted = DictFold.foldAccents(result[i].toString()).singleOrNull() ?: return@mapNotNull null
+            val tap = taps.getOrNull(i)?.takeIf { it.x != null && it.y != null } ?: return@mapNotNull null
+            if (DictFold.foldAccents(typed[i].toString()) == wanted.toString()) return@mapNotNull null
+            // Farther off than that no finger slipped: two letters were swapped, or it is another word altogether.
+            keyboard.find(wanted)?.takeIf { hypot(it.centerX - tap.x!!, it.centerY - tap.y!!) < SLIP }?.let { i to it }
+        }.toMap()
+    }
 
     fun headline(): String = when {
         undone -> "$typed → $result → $typed (you took it back)"
@@ -178,6 +248,23 @@ object DecisionLog {
 
     private fun file(context: Context) = File(context.noBackupFilesDir, "decision-log.json")
 
+    /** Every keyboard is kept once, because hundreds of words are typed on the same one. */
+    @Serializable
+    private class LogFile(val keyboards: List<LoggedKeyboard>, val words: List<LoggedWord>)
+
+    internal fun encode(words: List<LoggedWord>): String {
+        val keyboards = words.mapNotNull { it.keyboard }.distinct()
+        val places = keyboards.withIndex().associate { (i, keyboard) -> keyboard to i }
+        return json.encodeToString(LogFile(keyboards, words.map { it.copy(keyboardAt = places[it.keyboard] ?: -1) }))
+    }
+
+    internal fun decode(text: String): List<LoggedWord> {
+        // Until version 18 it was the words alone.
+        if (text.startsWith("[")) return json.decodeFromString<List<LoggedWord>>(text)
+        val file = json.decodeFromString<LogFile>(text)
+        return file.words.map { it.copy(keyboard = file.keyboards.getOrNull(it.keyboardAt), keyboardAt = -1) }
+    }
+
     /** Brings back what was logged before the app was last closed. Does nothing after the first time. */
     @Synchronized
     fun load(context: Context) {
@@ -185,15 +272,22 @@ object DecisionLog {
         loaded = true
         val file = file(context.applicationContext)
         scope.launch {
-            val old = runCatching { json.decodeFromString<List<LoggedWord>>(file.readText()) }.getOrNull() ?: return@launch
-            _words.update { (it + old).take(SIZE) }
+            val old = runCatching { decode(file.readText()) }.getOrNull() ?: return@launch
+            _words.update { words -> (words + old).distinctBy { it.time }.take(SIZE) }
         }
     }
 
     fun add(context: Context, word: LoggedWord) {
         load(context)
-        _words.update { (listOf(word) + it).take(SIZE) }
+        _words.update { added(it, word) }
         save(context)
+    }
+
+    internal fun added(words: List<LoggedWord>, word: LoggedWord): List<LoggedWord> {
+        // One keyboard for all the words typed on it, and a time that no other word has: the screen tells them apart by it.
+        val keyboard = words.firstOrNull()?.keyboard?.takeIf { it == word.keyboard } ?: word.keyboard
+        val time = maxOf(word.time, (words.maxOfOrNull { it.time } ?: 0) + 1)
+        return (listOf(word.copy(time = time, keyboard = keyboard)) + words).take(SIZE)
     }
 
     /** The last correction, of [typed] to [result], has been taken back. */
@@ -221,7 +315,7 @@ object DecisionLog {
         saving = scope.launch {
             delay(afterMillis)
             val words = _words.value
-            runCatching { if (words.isEmpty()) file.delete() else file.writeText(json.encodeToString(words)) }
+            runCatching { if (words.isEmpty()) file.delete() else file.writeText(encode(words)) }
         }
     }
 }

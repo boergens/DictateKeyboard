@@ -18,8 +18,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,7 +32,6 @@ import dev.patrickgold.florisboard.R
 import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import dev.patrickgold.florisboard.clipboardManager
 import dev.patrickgold.florisboard.ime.nlp.llm.DecisionLog
-import dev.patrickgold.florisboard.ime.nlp.llm.LoggedWord
 import dev.patrickgold.florisboard.lib.compose.FlorisScreen
 import dev.patrickgold.jetpref.datastore.model.collectAsState as collectPreference
 import dev.patrickgold.jetpref.material.ui.JetPrefAlertDialog
@@ -52,8 +53,9 @@ fun DecisionLogScreen() = FlorisScreen {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val words by DecisionLog.words.collectAsState()
     val isKept by prefs.suggestion.decisionLog.collectPreference()
-    var onlyDoubts by remember { mutableStateOf(true) }
-    var open by remember { mutableStateOf<LoggedWord?>(null) }
+    // Kept when the phone is folded or unfolded. An entry is known by its time.
+    var onlyDoubts by rememberSaveable { mutableStateOf(true) }
+    var open by rememberSaveable { mutableStateOf<Long?>(null) }
     var askShare by remember { mutableStateOf(false) }
     val shown = if (onlyDoubts) words.filter { it.isInDoubt } else words
 
@@ -78,11 +80,11 @@ fun DecisionLogScreen() = FlorisScreen {
                     Text(modifier = Modifier.padding(16.dp), text = stringRes(R.string.decision_log__empty))
                 }
             }
-            items(shown) { word ->
+            items(shown, key = { it.time }) { word ->
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { open = if (open == word) null else word }
+                        .clickable { open = if (open == word.time) null else word.time }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -96,20 +98,28 @@ fun DecisionLogScreen() = FlorisScreen {
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    if (open == word) {
+                    if (open == word.time) {
+                        var replays by remember { mutableIntStateOf(0) }
+                        val isDrawable = word.keyboard != null && word.taps.any { it.x != null }
+                        if (isDrawable) TouchReplay(word, word.keyboard!!, replays)
                         Text(
                             modifier = Modifier.padding(vertical = 8.dp),
                             text = word.explain(),
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         val copied = stringRes(R.string.decision_log__copied)
-                        FlorisOutlinedButton(
-                            onClick = {
-                                clipboardManager.addNewPlaintext(word.headline() + "\n" + word.explain())
-                                context.showShortToastSync(copied)
-                            },
-                            text = stringRes(R.string.decision_log__copy),
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (isDrawable) {
+                                FlorisOutlinedButton(onClick = { replays++ }, text = stringRes(R.string.decision_log__replay))
+                            }
+                            FlorisOutlinedButton(
+                                onClick = {
+                                    clipboardManager.addNewPlaintext(word.headline() + "\n" + word.explain())
+                                    context.showShortToastSync(copied)
+                                },
+                                text = stringRes(R.string.decision_log__copy),
+                            )
+                        }
                     }
                 }
                 HorizontalDivider()

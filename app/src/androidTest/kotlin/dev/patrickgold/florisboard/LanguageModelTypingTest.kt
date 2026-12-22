@@ -12,6 +12,7 @@ import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelClient
 import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModels
 import dev.patrickgold.florisboard.ime.nlp.llm.LoggedWord
 import dev.patrickgold.florisboard.ime.text.key.KeyCode
+import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -45,6 +46,7 @@ class LanguageModelTypingTest : TypingTest() {
 
     @After
     fun removeModel() {
+        shell("settings put global animator_duration_scale 0")
         runBlocking { prefs.suggestion.decisionLog.set(false) }
         DecisionLog.clear(context)
         LanguageModelClient.attach(context, emptyList())
@@ -76,7 +78,9 @@ class LanguageModelTypingTest : TypingTest() {
             type(word)
             tap(spaceBars().first())
         }
-        type("timr")
+        type("tim")
+        // Still an "r", but on its edge towards the "e".
+        tap(key('r'.code), beside = -0.4f)
         // An emulator takes many times as long as a phone to look words up, and a space does not wait for ever.
         waitFor("the correction in the strip, which is ${offers()}") {
             LanguageModelClient.statistics.value.judged > 0 &&
@@ -94,11 +98,26 @@ class LanguageModelTypingTest : TypingTest() {
         assertEquals("$entry", LoggedWord.Outcome.CHANGED, entry.outcome)
         assertTrue("$entry", entry.undone)
         assertEquals("once upon a", entry.before)
-        // Every key was pressed in its middle.
-        assertTrue("$entry", entry.taps.size == 4 && entry.taps.all { it.distance!! < 0.1f && it.neighbourDistance!! > 0.8f })
+        assertEquals("$entry", listOf(false, false, false, true), entry.taps.map { it.isClose })
+        assertTrue("$entry", entry.taps.take(3).all { it.distance!! < 0.1f && it.neighbourDistance!! > 0.8f })
+        assertEquals("$entry", "e", entry.taps[3].neighbour)
+        assertEquals("$entry", 0.4f, entry.taps[3].distance!!, 0.05f)
+        assertTrue("$entry", entry.taps.all { abs(it.major!! - FINGER_LENGTH) < 0.05f && it.at != null })
+        assertEquals("$entry", mapOf(3 to 'e'), entry.meantKeys().mapValues { it.value.code.toChar() })
+        // The picture has the keys where they are on the screen.
+        val drawn = entry.keyboard!!
+        assertEquals("$entry", 2, drawn.keys.count { it.code == KeyCode.SPACE })
+        val width = key('q'.code).visibleBounds.width
+        for (letter in 'a'..'z') {
+            val seen = key(letter.code).visibleBounds.center
+            assertEquals("$letter", seen.x / width, drawn.find(letter)!!.centerX, 0.02f)
+            assertEquals("$letter", seen.y / width, drawn.find(letter)!!.centerY, 0.02f)
+        }
         assertTrue("$entry", entry.choices.filter { it.score != null }.map { it.word }.containsAll(listOf("timr", "time")))
         assertEquals(listOf("a", "upon", "once"), DecisionLog.words.value.drop(1).map { it.typed })
 
+        // The emulator is set up to skip animations, and this one is to be seen.
+        shell("settings put global animator_duration_scale 1")
         context.startActivity(
             Intent(Intent.ACTION_VIEW, Uri.parse("ui://florisboard/settings/typing/decision-log"))
                 .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(context.packageName)
@@ -106,8 +125,13 @@ class LanguageModelTypingTest : TypingTest() {
         )
         waitFor("the entry in the log") { shown("you took it back") != null }
         generateSequence(shown("you took it back")) { it.parent }.first { it.isClickable }.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        for (i in 1..4) screenshot("decision-log-playing-$i")
         waitFor("its story") { shown("as typed, but in no dictionary") != null }
+        waitFor("the end of the replay") { shown("timr → time", exactly = true) != null }
         screenshot("decision-log")
+        showOn(COVER_SCREEN)
+        waitFor("the entry to be open on the cover screen as well") { shown("as typed, but in no dictionary") != null }
+        screenshot("decision-log-folded")
     }
 
     @Test
@@ -132,9 +156,9 @@ class LanguageModelTypingTest : TypingTest() {
     }
 
     /** The part of the window in front that says [text]. Looked for by hand, because Compose does not answer when asked for a text. */
-    private fun shown(text: String): AccessibilityNodeInfo? {
+    private fun shown(text: String, exactly: Boolean = false): AccessibilityNodeInfo? {
         fun find(node: AccessibilityNodeInfo): AccessibilityNodeInfo? =
-            if (node.text?.contains(text) == true) node else (0 until node.childCount).firstNotNullOfOrNull { i -> node.getChild(i)?.let(::find) }
+            if (node.text?.let { if (exactly) it.toString() == text else it.contains(text) } == true) node else (0 until node.childCount).firstNotNullOfOrNull { i -> node.getChild(i)?.let(::find) }
         return instrumentation.uiAutomation.rootInActiveWindow?.let(::find)
     }
 

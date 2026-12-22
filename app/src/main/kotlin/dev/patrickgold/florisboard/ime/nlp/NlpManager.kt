@@ -41,6 +41,7 @@ import dev.patrickgold.florisboard.ime.nlp.latin.KeyProximityInfo
 import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
 import dev.patrickgold.florisboard.ime.nlp.llm.DecisionLog
 import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelAssistant
+import dev.patrickgold.florisboard.ime.nlp.llm.LoggedKeyboard
 import dev.patrickgold.florisboard.ime.nlp.llm.LoggedTap
 import dev.patrickgold.florisboard.ime.nlp.math.Calculator
 import dev.patrickgold.florisboard.ime.nlp.math.MathSuggestionCandidate
@@ -409,9 +410,10 @@ class NlpManager(context: Context) {
         val state = keyboardManager.activeState
         if (state.isIncognitoMode || state.keyVariation == KeyVariation.PASSWORD || editorInstance.activeInfo.isRawInputEditor) return
         val before = editorInstance.activeContent.textBeforeSelection.removeSuffix(word)
-        val taps = LoggedTap.of(word, TouchTrace.pointsFor(word), KeyProximityInfo.snapshot())
+        val layout = KeyProximityInfo.snapshot()
+        val taps = LoggedTap.of(word, TouchTrace.pointsFor(word), layout, TouchTrace.contactsFor(word))
         val engine = engineChoice.takeIf { it.first == word }?.let { it.second ?: word }
-        DecisionLog.add(appContext, languageModel.entry(word, result, before, taps, engine, position))
+        DecisionLog.add(appContext, languageModel.entry(word, result, before, taps, engine, position).copy(keyboard = LoggedKeyboard.of(layout)))
     }
 
     /** The language model that improves on the engine's suggestions while it is loaded. */
