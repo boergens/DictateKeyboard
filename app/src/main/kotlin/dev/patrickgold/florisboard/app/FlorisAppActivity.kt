@@ -140,7 +140,8 @@ class FlorisAppActivity : ComponentActivity() {
                     }
                 }
             }
-            onNewIntent(intent)
+            // Not again when the phone is folded or turned: that would go back to where the intent once led.
+            if (savedInstanceState == null) onNewIntent(intent)
         }
     }
 
