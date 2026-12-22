@@ -15,6 +15,8 @@ LANGS = ("en", "de", "es")
 TOUCH_SIGMA2 = 0.2                       # TouchScoring.TOUCH_SIGMA2
 # log P(what was typed | the candidate) where the taps say nothing
 KIND = {"length": -5.0, "swapped": -4.5, "letter": -7.0, "same-keys": -0.7}
+GROUPS = []
+TITLES = {"en": "English", "de": "German", "mix": "mixed", "names": "names and slang"}
 KEEP = 24                                # candidates a phone would score per word
 
 
@@ -39,6 +41,7 @@ def pool(item):
                 out[c["word"]] = (ch, prior)
     ranked = sorted(out, key=lambda w: -(out[w][0] + out[w][1]))[:KEEP]
     result = {w: out[w][0] for w in ranked}
+    item["prior"] = {w: out[w][1] for w in ranked}
     if not any(w.lower() == item["typed"] for w in result):
         result[item["typed"]] = 0.0      # leaving it alone is always possible
     return result
@@ -98,7 +101,7 @@ def rates(items, results):
 
 def show(name, items, results, extra=""):
     parts = []
-    for group in ("en", "de", "mix"):
+    for group in GROUPS:
         sel = [k for k, i in enumerate(items) if i["group"] == group]
         fixed, restored, broken, right = rates([items[k] for k in sel], [results[k] for k in sel])
         parts.append(f"{fixed:6.1%} {restored:6.1%} {broken:6.1%} {right:6.1%}")
@@ -120,27 +123,29 @@ def interval(items, a, b):
 
 def report(folder, files):
     items = [i for i in load(folder)]
+    GROUPS[:] = [g for g in TITLES if any(i["group"] == g for i in items)]
     for i in items:
         i["pool"] = pool(i)
     n_typo = sum(1 for i in items if i["slip"])
     reach = sum(1 for i in items if i["slip"] and any(same(w, i["truth"].replace("'", "'")) for w in i["pool"])) / n_typo
     print(f"{len(items)} words, {n_typo} with a slip; the intended word is among the candidates for {reach:.1%} of the slips\n")
-    print(f"{'':26}" + " | ".join(f"{g:^27}" for g in ("English", "German", "mixed")))
-    print(f"{'':26}" + " | ".join(f"{'fixed':>6} {'restor':>6} {'broken':>6} {'right':>6}" for _ in range(3)))
+    print(f"{'':26}" + " | ".join(f"{TITLES.get(g, g):^27}" for g in GROUPS))
+    print(f"{'':26}" + " | ".join(f"{'fixed':>6} {'restor':>6} {'broken':>6} {'right':>6}" for _ in GROUPS))
     base = {}
     for name, active in (("today, English active", lambda i: "en"), ("today, best language", lambda i: "de" if i["group"] == "de" else "en")):
         base[name] = [same(engine(i, active(i)), i["truth"]) for i in items]
         show(name, items, base[name])
     today = base["today, best language"]
-    for file in files:
+    for file in [None] + files:
         lps = {}
         nexts = {}
-        for l in open(file):
+        for l in open(file) if file else ():
             d = json.loads(l)
-            lps[d["context"]] = d["lp"]; nexts[d["context"]] = d["next"]
-        name = pathlib.Path(file).name.replace(".scores.jsonl", "")
+            lps.setdefault(d["context"], {}).update(d["lp"]); nexts[d["context"]] = d["next"]
+        name = pathlib.Path(file).name.replace(".scores.jsonl", "") if file else "all languages, no model"
+        lp_of = (lambda i: lps[i["context"]]) if file else (lambda i: {w: i["prior"].get(w, 0.0) for w in i["pool"]})
         grid = [(w, m) for w in (0.4, 0.6, 0.8, 1.0, 1.3) for m in (0.0, 1.0, 2.0, 3.0, 4.0, 6.0)]
-        table = {g: [same(choose(i, lps[i["context"]], *g)[0], i["truth"]) for i in items] for g in grid}
+        table = {g: [same(choose(i, lp_of(i), *g)[0], i["truth"]) for i in items] for g in grid}
         results = [False] * len(items)
         used = []
         for half in (0, 1):
@@ -159,13 +164,27 @@ def report(folder, files):
                 results[k] = table[g][k]
         lo, hi = interval(items, results, today)
         show(name, items, results, f"vs today {lo:+.1%}..{hi:+.1%}  weight,margin {used}")
-        report.nexts[name] = nexts
-        report.strips[name] = [choose(i, lps[i["context"]], *used[0])[1] for i in items]
+        if file:
+            report.nexts[name] = nexts
+        report.judges[name] = lp_of if not file else (lambda i, lps=lps: lps[i["context"]])
+        report.strips[name] = [choose(i, lp_of(i), *used[0])[1] for i in items]
 
+    print("\nOne setting for everything: slips fixed / correct words broken, by how sure it has to be")
+    margins = (0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 13.0)
+    typo = [k for k, i in enumerate(items) if i["slip"]]
+    fine = [k for k, i in enumerate(items) if not i["slip"] and same(i["typed"], i["truth"])]
+    print(f"{'':26}" + "".join(f"{m:>15}" for m in margins))
+    print(f"{'today, best language':26}{sum(today[k] for k in typo) / len(typo):8.1%}/{1 - sum(today[k] for k in fine) / len(fine):.2%}")
+    for name, lp_of in report.judges.items():
+        row = []
+        for m in margins:
+            ok = [same(choose(i, lp_of(i), 0.6 if name in report.nexts else 0.8, m)[0], i["truth"]) for i in items]
+            row.append(f"{sum(ok[k] for k in typo) / len(typo):8.1%}/{1 - sum(ok[k] for k in fine) / len(fine):.2%}")
+        print(f"{name:26}" + " ".join(row))
     print("\nIntended word within reach (typed word plus three offers), slips only")
     slips = [k for k, i in enumerate(items) if i["slip"]]
     def offered(strip):
-        return "  ".join(f"{g} {sum(any(same(w, items[k]['truth']) for w in strip(k)) for k in slips if items[k]['group'] == g) / sum(1 for k in slips if items[k]['group'] == g):6.1%}" for g in ("en", "de", "mix"))
+        return "  ".join(f"{g} {sum(any(same(w, items[k]['truth']) for w in strip(k)) for k in slips if items[k]['group'] == g) / sum(1 for k in slips if items[k]['group'] == g):6.1%}" for g in GROUPS)
     print(f"{'today, best language':26}{offered(lambda k: engine_strip(items[k], 'de' if items[k]['group'] == 'de' else 'en'))}")
     for name, strips in report.strips.items():
         print(f"{name:26}{offered(lambda k: [w for w in strips[k] if not same(w, items[k]['typed'])][:3])}")
@@ -174,13 +193,13 @@ def report(folder, files):
     points = {(i["sentence"], i["context"], i["truth"], i["group"]) for i in items if i["context"]}
     grams = {l: bigrams(folder, l) for l in LANGS}
     def hits(offer):
-        return "  ".join(f"{g} {sum(any(same(w, t) for w in offer(c, g)[:3]) for _, c, t, gg in points if gg == g) / sum(1 for p in points if p[3] == g):6.1%}" for g in ("en", "de", "mix"))
+        return "  ".join(f"{g} {sum(any(same(w, t) for w in offer(c, g)[:3]) for _, c, t, gg in points if gg == g) / sum(1 for p in points if p[3] == g):6.1%}" for g in GROUPS)
     print(f"{'today, best language':26}{hits(lambda c, g: grams['de' if g == 'de' else 'en'].get(c.split()[-1].lower(), []))}")
     for name, nexts in report.nexts.items():
         print(f"{name:26}{hits(lambda c, g: nexts[c])}")
 
 
-report.nexts, report.strips = {}, {}
+report.nexts, report.strips, report.judges = {}, {}, {}
 
 
 def bigrams(folder, lang):
