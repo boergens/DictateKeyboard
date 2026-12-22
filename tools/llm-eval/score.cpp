@@ -173,7 +173,8 @@ int main(int argc, char ** argv) {
         std::sort(ranked.begin(), ranked.end());
         json next = json::array();
         for (size_t i = 0; i < ranked.size() && i < 5; i++) next.push_back(ranked[i].second);
-        std::cout << json{{"context", context}, {"lp", lp}, {"next", next}}.dump() << "\n";
+        // A predicted word may end in the middle of a character, which JSON cannot hold.
+        std::cout << json{{"context", context}, {"lp", lp}, {"next", next}}.dump(-1, ' ', false, json::error_handler_t::replace) << "\n";
     }
     std::cerr << "contexts " << n_lines << ", tokens per context " << (double) n_context / n_lines
               << ", candidate tokens per context " << (double) n_word_tokens / n_lines

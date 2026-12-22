@@ -45,6 +45,8 @@ class FoldableSplitKeyboardTest {
     fun openKeyboard() {
         setScreen(INNER_SCREEN)
         val ime = "${context.packageName}/dev.patrickgold.florisboard.FlorisImeService"
+        // An emulator has a physical keyboard, and beside one Android keeps every other out of sight.
+        shell("settings put secure show_ime_with_hard_keyboard 1")
         shell("ime enable $ime")
         shell("ime set $ime")
         activity = instrumentation.startActivitySync(
