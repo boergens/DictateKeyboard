@@ -1,6 +1,7 @@
 package dev.patrickgold.florisboard.testing
 
 import android.app.Activity
+import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -18,6 +19,8 @@ class TypingTestActivity : Activity() {
             // No capital at the start: the tests compare what was typed letter by letter.
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             setPadding(48, 200, 48, 48)
+            setBackgroundColor(Color.WHITE)
+            setTextColor(Color.BLACK)
         }
         setContentView(field)
         field.requestFocus()
