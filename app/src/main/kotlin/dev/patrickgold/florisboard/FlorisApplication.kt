@@ -126,7 +126,7 @@ class FlorisApplication : Application() {
         } else {
             runCatching { java.io.File("/proc/self/cmdline").readText().trimEnd('\u0000') }.getOrNull()
         }
-        return name?.endsWith(":translate") == true || name?.endsWith(":llm") == true
+        return name?.endsWith(":translate") == true || name?.contains(":llm") == true
     }
 
     override fun onTrimMemory(level: Int) {

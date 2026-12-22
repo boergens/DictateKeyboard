@@ -8,6 +8,13 @@ import kotlin.math.roundToInt
 /** Where a model runs. The native side knows them by their ordinal. */
 enum class Processor { CPU, GPU, NPU }
 
+/** What the settings call it. */
+val Processor.label: String get() = when (this) {
+    Processor.CPU -> "CPU"
+    Processor.GPU -> "GPU"
+    Processor.NPU -> "Hexagon"
+}
+
 /** One run: a model on one processor. [typingSeconds] > 0 types at a human pace to measure heat and power. */
 @Serializable
 data class BenchmarkConfig(

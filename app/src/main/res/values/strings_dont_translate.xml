@@ -50,10 +50,24 @@
     <string name="media__tab__emoticons_label" translatable="false">;-)</string>
     <string name="media__tab__kaomoji_label" translatable="false">(^-^*)/</string>
 
-    <!-- Benchmark of the on-device language models: a tool for building this fork, so it speaks English only. -->
-    <string name="llm_benchmark__title" translatable="false">Language model benchmark</string>
+    <!-- The language model on the phone, and its benchmark. This fork speaks English only here. -->
+    <string name="language_model__group" translatable="false">Language model on this phone</string>
+    <string name="language_model__enabled" translatable="false">Use a language model</string>
+    <string name="language_model__enabled_summary" translatable="false">Corrects words by the sentence they stand in and guesses the next one, across all your keyboard languages. Needs a downloaded model. Nothing you type leaves the phone.</string>
+    <string name="language_model__choice" translatable="false">Model</string>
+    <string name="language_model__choice_automatic" translatable="false">Automatic</string>
+    <string name="language_model__choice_automatic_description" translatable="false">Gemma where the Hexagon can run it, otherwise Qwen</string>
+    <string name="language_model__choice_gemma" translatable="false">Gemma 4 E2B</string>
+    <string name="language_model__choice_gemma_description" translatable="false">Better at the next word; needs more memory and battery</string>
+    <string name="language_model__choice_qwen" translatable="false">Qwen3.5 0.8B</string>
+    <string name="language_model__choice_qwen_description" translatable="false">Smaller and lighter</string>
+    <string name="language_model__loading" translatable="false">Loading {name}…</string>
+    <string name="language_model__ready" translatable="false">{name} is running on the {processor}</string>
+    <string name="language_model__failed" translatable="false">{name} does not run: {error}</string>
+    <string name="language_model__statistics" translatable="false">Since the app started: {judged} words judged in {judge_ms} ms each, {late} answers too late, {corrected} words corrected, {predicted} predictions in {predict_ms} ms each</string>
+    <string name="llm_benchmark__title" translatable="false">Download models and benchmark</string>
     <string name="llm_benchmark__intro" translatable="false">Measures how fast this phone can run the language models that may take over autocorrect and next-word prediction, and what that costs in heat and battery. It types prepared sentences; nothing you write is used.</string>
-    <string name="llm_benchmark__entry_summary" translatable="false">Time the models that may take over autocorrect</string>
+    <string name="llm_benchmark__entry_summary" translatable="false">Not running. It loads when the keyboard opens and a model is there.</string>
     <string name="llm_benchmark__models" translatable="false">Models</string>
     <string name="llm_benchmark__model_download" translatable="false">Tap to download ({size})</string>
     <string name="llm_benchmark__model_loading" translatable="false">{percent} % of {size}, tap to cancel</string>

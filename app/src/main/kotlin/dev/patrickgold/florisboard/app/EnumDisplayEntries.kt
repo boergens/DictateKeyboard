@@ -36,6 +36,7 @@ import dev.patrickgold.florisboard.ime.media.emoji.EmojiSkinTone
 import dev.patrickgold.florisboard.ime.media.emoji.EmojiSuggestionType
 import dev.patrickgold.florisboard.ime.nlp.SpellingLanguageMode
 import dev.patrickgold.florisboard.ime.nlp.latin.AutoCorrectStrength
+import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelChoice
 import dev.patrickgold.florisboard.ime.smartbar.CandidatesDisplayMode
 import dev.patrickgold.florisboard.ime.smartbar.ExtendedActionsPlacement
 import dev.patrickgold.florisboard.ime.smartbar.IncognitoDisplayMode
@@ -365,6 +366,28 @@ private val ENUM_DISPLAY_ENTRIES = mapOf<Pair<KClass<*>, String>, @Composable ()
                 key = AutoCorrectStrength.AGGRESSIVE,
                 label = stringRes(R.string.enum__auto_correct_strength__aggressive),
                 description = stringRes(R.string.enum__auto_correct_strength__aggressive__description),
+                showDescriptionOnlyIfSelected = true,
+            )
+        }
+    },
+    LanguageModelChoice::class to DEFAULT to {
+        listPrefEntries {
+            entry(
+                key = LanguageModelChoice.AUTOMATIC,
+                label = stringRes(R.string.language_model__choice_automatic),
+                description = stringRes(R.string.language_model__choice_automatic_description),
+                showDescriptionOnlyIfSelected = true,
+            )
+            entry(
+                key = LanguageModelChoice.GEMMA,
+                label = stringRes(R.string.language_model__choice_gemma),
+                description = stringRes(R.string.language_model__choice_gemma_description),
+                showDescriptionOnlyIfSelected = true,
+            )
+            entry(
+                key = LanguageModelChoice.QWEN,
+                label = stringRes(R.string.language_model__choice_qwen),
+                description = stringRes(R.string.language_model__choice_qwen_description),
                 showDescriptionOnlyIfSelected = true,
             )
         }

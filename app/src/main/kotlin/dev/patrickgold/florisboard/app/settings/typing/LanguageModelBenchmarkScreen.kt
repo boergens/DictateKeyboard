@@ -31,6 +31,7 @@ import dev.patrickgold.florisboard.dictate.provider.LocalModelSpec
 import dev.patrickgold.florisboard.ime.nlp.llm.Benchmark
 import dev.patrickgold.florisboard.ime.nlp.llm.BenchmarkReport
 import dev.patrickgold.florisboard.ime.nlp.llm.BenchmarkResult
+import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelClient
 import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModels
 import dev.patrickgold.florisboard.lib.compose.FlorisScreen
 import dev.patrickgold.jetpref.datastore.ui.Preference
@@ -128,6 +129,20 @@ fun LanguageModelBenchmarkScreen() = FlorisScreen {
                 )
                 Text(stringRes(R.string.llm_benchmark__advice), style = MaterialTheme.typography.bodySmall)
             }
+        }
+
+        val use by LanguageModelClient.statistics.collectAsState()
+        if (use.judged + use.predicted > 0) {
+            Text(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                text = stringRes(
+                    R.string.language_model__statistics,
+                    "judged" to use.judged, "judge_ms" to use.judgeMillis / use.judged.coerceAtLeast(1),
+                    "late" to use.tooLate, "corrected" to use.corrected,
+                    "predicted" to use.predicted, "predict_ms" to use.predictMillis / use.predicted.coerceAtLeast(1),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
 
         val report = state.report?.takeIf { it.results.isNotEmpty() }

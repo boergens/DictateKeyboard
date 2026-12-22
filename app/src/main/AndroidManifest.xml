@@ -167,6 +167,13 @@
              crashing GPU driver takes neither the settings nor the keyboard with it. -->
         <service
             android:name="dev.patrickgold.florisboard.ime.nlp.llm.BenchmarkService"
+            android:process=":llm.benchmark"
+            android:exported="false"/>
+
+        <!-- The language model behind autocorrect and next-word prediction, bound while the keyboard is in use.
+             Its own process for the same reasons as the translation engine's. -->
+        <service
+            android:name="dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelService"
             android:process=":llm"
             android:exported="false"/>
 

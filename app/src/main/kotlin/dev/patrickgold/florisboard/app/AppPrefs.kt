@@ -60,6 +60,7 @@ import dev.patrickgold.florisboard.ime.media.emoji.EmojiSkinTone
 import dev.patrickgold.florisboard.ime.media.emoji.EmojiSuggestionType
 import dev.patrickgold.florisboard.ime.nlp.SpellingLanguageMode
 import dev.patrickgold.florisboard.ime.nlp.latin.AutoCorrectStrength
+import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelChoice
 import dev.patrickgold.florisboard.ime.smartbar.CandidatesDisplayMode
 import dev.patrickgold.florisboard.ime.smartbar.ExtendedActionsPlacement
 import dev.patrickgold.florisboard.ime.smartbar.IncognitoDisplayMode
@@ -1795,6 +1796,16 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
         val autoCorrect = boolean(
             key = "suggestion__auto_correct",
             default = true,
+        )
+        // A language model on the phone that improves on the engine's corrections and predictions. On by
+        // default, because it does nothing until one has been downloaded, which nobody does by accident.
+        val languageModel = boolean(
+            key = "suggestion__language_model",
+            default = true,
+        )
+        val languageModelChoice = enum(
+            key = "suggestion__language_model_choice",
+            default = LanguageModelChoice.AUTOMATIC,
         )
         // Multilingual typing (issue #190): accept words from every configured keyboard language, not just
         // the active one, so a bilingual's second-language words aren't flagged as typos or autocorrected

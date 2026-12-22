@@ -60,6 +60,7 @@ import dev.patrickgold.florisboard.ime.landscapeinput.LandscapeInputUiMode
 import dev.patrickgold.florisboard.ime.landscapeinput.showsFullscreenInput
 import dev.patrickgold.florisboard.ime.lifecycle.LifecycleInputMethodService
 import dev.patrickgold.florisboard.ime.nlp.NlpInlineAutofill
+import dev.patrickgold.florisboard.ime.text.key.KeyVariation
 import dev.patrickgold.florisboard.ime.theme.WallpaperChangeReceiver
 import dev.patrickgold.florisboard.ime.window.ImeFormFactor
 import dev.patrickgold.florisboard.ime.window.ImeRootView
@@ -401,6 +402,10 @@ class FlorisImeService : LifecycleInputMethodService() {
             activeState.isSelectionMode = editorInfo.initialSelection.isSelectionMode
             editorInstance.handleStartInputView(editorInfo, isRestart = restarting)
         }
+        nlpManager.languageModel.onKeyboardShown(
+            allowed = !editorInfo.isRawInputEditor && activeState.keyVariation != KeyVariation.PASSWORD,
+            languages = subtypeManager.subtypes.map { it.primaryLocale.base },
+        )
 
         // Typed snippet triggers (issue #283) are plain local text and must work without rewording ever
         // being switched on — so they get their own refresh here rather than riding on the prompt strip's.
@@ -554,6 +559,7 @@ class FlorisImeService : LifecycleInputMethodService() {
         // Hiding the keyboard closes its own fields (issue #424). A translation ends the way closing the
         // bar does: what was typed is still translated into the field, which has not changed.
         keyboardManager.closeInternalFields(finishTranslate = true)
+        nlpManager.languageModel.onKeyboardHidden()
         if (windowController.onWindowHidden()) {
             flogInfo(LogTopic.IMS_EVENTS)
             // The scan session deliberately survives a hidden window: the trip to the camera is itself

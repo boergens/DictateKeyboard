@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.SpaceBar
 import androidx.compose.material3.Card
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +45,9 @@ import dev.patrickgold.florisboard.ime.keyboard.DoubleSpaceAction
 import dev.patrickgold.florisboard.ime.keyboard.IncognitoMode
 import dev.patrickgold.florisboard.ime.nlp.SpellingLanguageMode
 import dev.patrickgold.florisboard.ime.nlp.latin.AutoCorrectStrength
+import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelChoice
+import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelClient
+import dev.patrickgold.florisboard.ime.nlp.llm.label
 import dev.patrickgold.florisboard.lib.compose.FlorisHyperlinkText
 import dev.patrickgold.florisboard.lib.compose.FlorisScreen
 import dev.patrickgold.jetpref.datastore.model.collectAsState
@@ -238,10 +242,30 @@ fun TypingScreen() = FlorisScreen {
             )
         }
 
-        PreferenceGroup(title = stringRes(R.string.llm_benchmark__models)) {
+        PreferenceGroup(title = stringRes(R.string.language_model__group)) {
+            SwitchPreference(
+                prefs.suggestion.languageModel,
+                title = stringRes(R.string.language_model__enabled),
+                summary = stringRes(R.string.language_model__enabled_summary),
+                enabledIf = { prefs.suggestion.enabled isEqualTo true },
+            )
+            ListPreference(
+                prefs.suggestion.languageModelChoice,
+                title = stringRes(R.string.language_model__choice),
+                entries = enumDisplayEntriesOf(LanguageModelChoice::class),
+                enabledIf = { prefs.suggestion.enabled isEqualTo true && prefs.suggestion.languageModel isEqualTo true },
+            )
+            val modelState by LanguageModelClient.state.collectAsState()
             Preference(
                 title = stringRes(R.string.llm_benchmark__title),
-                summary = stringRes(R.string.llm_benchmark__entry_summary),
+                summary = when (val state = modelState) {
+                    is LanguageModelClient.State.Off -> stringRes(R.string.llm_benchmark__entry_summary)
+                    is LanguageModelClient.State.Loading -> stringRes(R.string.language_model__loading, "name" to state.setup.name)
+                    is LanguageModelClient.State.Ready ->
+                        stringRes(R.string.language_model__ready, "name" to state.setup.name, "processor" to state.setup.processor.label)
+                    is LanguageModelClient.State.Failed ->
+                        stringRes(R.string.language_model__failed, "name" to state.setup.name, "error" to state.error)
+                },
                 onClick = { navController.navigate(Routes.Settings.LanguageModelBenchmark) },
             )
         }

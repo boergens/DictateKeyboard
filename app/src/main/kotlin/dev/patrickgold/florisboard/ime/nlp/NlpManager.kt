@@ -37,6 +37,7 @@ import dev.patrickgold.florisboard.ime.media.emoji.EmojiSuggestionType
 import dev.patrickgold.florisboard.ime.media.emoji.emojiQuerySource
 import dev.patrickgold.florisboard.ime.nlp.han.HanShapeBasedLanguageProvider
 import dev.patrickgold.florisboard.ime.nlp.latin.LatinLanguageProvider
+import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelAssistant
 import dev.patrickgold.florisboard.ime.nlp.math.Calculator
 import dev.patrickgold.florisboard.ime.nlp.math.MathSuggestionCandidate
 import dev.patrickgold.florisboard.ime.text.key.KeyVariation
@@ -342,14 +343,39 @@ class NlpManager(context: Context) {
         val word = content.composingText.toString()
         suggestJob?.cancel()
         suggestJob = scope.launch {
-            val candidates = computeSuggestions(subtype, content)
+            val computed = computeSuggestions(subtype, content)
+            val latin = getSuggestionProvider(subtype) as? LatinLanguageProvider
+            val assisted = latin != null && languageModelMayHelp()
+            val candidates = if (assisted) languageModel.withForecast(content, computed, latin!!) else computed
             internalSuggestionsGuard.withLock {
                 if (internalSuggestions.first < reqTime) {
                     suggestionsWord = word
                     internalSuggestions = reqTime to candidates
                 }
             }
+            if (!assisted) return@launch
+            // The engine's answer stands in the strip. What follows takes its time, and is dropped by the
+            // next keystroke like everything else in this job.
+            val better = when {
+                word.isNotEmpty() -> languageModel.consider(content, latin!!.candidatePoolFor(word, subtype), candidates, latin)
+                !prefs.suggestion.nextWordPrediction.get() -> null
+                !LatinLanguageProvider.isAtPredictionPoint(content.textBeforeSelection, content.phantomSpacePending) -> null
+                else -> languageModel.predict(content, candidates, latin!!)
+            } ?: return@launch
+            internalSuggestionsGuard.withLock {
+                if (internalSuggestions.first == reqTime) internalSuggestions = reqTime to better
+            }
         }
+    }
+
+    /** The language model that improves on the engine's suggestions while it is loaded. */
+    val languageModel = LanguageModelAssistant(context)
+
+    /** Whether the model may have a say here: with words the user wants suggestions for, in a field that has no secret. */
+    private fun languageModelMayHelp(): Boolean {
+        if (!languageModel.isReady || !wordSuggestionsWanted()) return false
+        val variation = keyboardManager.activeState.keyVariation
+        return variation == KeyVariation.NORMAL || variation == KeyVariation.ALL
     }
 
     /**
@@ -485,6 +511,8 @@ class NlpManager(context: Context) {
      * now stands as typed.
      */
     fun getAutoCommitCandidate(composingWord: CharSequence): SuggestionCandidate? {
+        // The language model has the better word on it, if it has been asked and answers in time.
+        languageModel.decide(composingWord.toString())?.let { return it.replacement }
         val forWord = suggestionsWord
         if (forWord != null && forWord != composingWord.toString()) return null
         return activeCandidates.firstOrNull { it.isEligibleForAutoCommit }

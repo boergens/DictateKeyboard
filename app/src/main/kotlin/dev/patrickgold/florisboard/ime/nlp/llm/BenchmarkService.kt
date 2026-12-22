@@ -26,7 +26,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Runs one [BenchmarkConfig] in a process of its own, `:llm`, which ends with it.
+ * Runs one [BenchmarkConfig] in a process of its own, `:llm.benchmark`, which ends with it.
  *
  * That way every run starts cold with the memory given back, and a GPU driver that crashes takes this
  * process down and not the keyboard.

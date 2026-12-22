@@ -71,7 +71,9 @@ object Benchmark {
         val app = context.applicationContext
         val models = chosen.filter { LanguageModels.isInstalled(app, it) }
         if (models.isEmpty()) return
-        val hexagon = hasHexagon(app)
+        val hexagon = LanguageModels.hasHexagon(app)
+        // Two models at once would have to share the processor and the memory that are to be measured.
+        LanguageModelClient.attach(app, emptyList())
         val steps = models.size * (CPU_STEPS + if (hexagon) NPU_STEPS else 0)
         _state.value = State(steps = steps, report = emptyReport(app))
         job = scope.launch {
@@ -97,9 +99,6 @@ object Benchmark {
             }
         }
     }
-
-    /** Whether this build brings the Hexagon's libraries along (-PprojectHexagon), as files, which it needs. */
-    fun hasHexagon(context: Context): Boolean = File(context.applicationInfo.nativeLibraryDir, "libggml-hexagon.so").isFile
 
     fun stop() {
         job?.cancel()
