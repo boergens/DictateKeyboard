@@ -2,6 +2,7 @@ package dev.patrickgold.florisboard
 
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.patrickgold.florisboard.ime.nlp.latin.KeyProximityInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,19 +36,33 @@ class FoldableSplitKeyboardTest : TypingTest() {
     @Test
     fun foldingBringsBackAWholeKeyboardAndUnfoldingTheSplitOne() {
         setSplit(true)
+        val misplaced = linkedMapOf("unfolded and split" to misplacedLetters())
 
         showOn(COVER_SCREEN)
         waitFor("a whole keyboard on the cover screen") { spaceBars().size == 1 && keysAreLaidOut() }
         settle()
         assertEquals(0.dp, controller.activeWindowSpec.value.splitGap)
+        misplaced["folded"] = misplacedLetters()
         type("folded")
         waitFor("the text on the cover screen") { text() == "folded" }
+        misplaced["folded, after a word"] = misplacedLetters()
         screenshot("folded")
 
         showOn(INNER_SCREEN)
         waitFor("the split keyboard to come back") { spaceBars().size == 2 && keysAreLaidOut() }
+        settle()
+        misplaced["unfolded again"] = misplacedLetters()
         screenshot("unfolded-again")
+        assertTrue("Autocorrect looks for keys where they are not: $misplaced", misplaced.values.all { it.isEmpty() })
     }
+
+    /** The letters that autocorrect would take for another one if they were pressed right in the middle. */
+    private fun misplacedLetters(): String = ('a'..'z').filter { letter ->
+        val (x, y) = key(letter.code).visibleBounds.center.let { checkNotNull(KeyProximityInfo.normalize(it.x, it.y)) }.toList()
+        val layout = checkNotNull(KeyProximityInfo.snapshot())
+        val nearest = IntArray(1).also { layout.nearestKeys(x, y, it) }.first()
+        layout.codeAt(nearest) != letter.code
+    }.joinToString("")
 
     private fun setSplit(split: Boolean) {
         if ((spaceBars().size == 2) != split) {
