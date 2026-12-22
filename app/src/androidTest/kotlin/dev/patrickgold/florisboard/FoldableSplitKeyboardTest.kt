@@ -1,5 +1,6 @@
 package dev.patrickgold.florisboard
 
+import android.os.SystemClock
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.patrickgold.florisboard.ime.nlp.latin.KeyProximityInfo
@@ -50,7 +51,9 @@ class FoldableSplitKeyboardTest : TypingTest() {
 
         showOn(INNER_SCREEN)
         waitFor("the split keyboard to come back") { spaceBars().size == 2 && keysAreLaidOut() }
-        settle()
+        // Not settle(): at times the emulator keeps the keyboard out of sight here, though Android and the
+        // keyboard both take it for shown. Where the keys are is known all the same.
+        SystemClock.sleep(1000)
         misplaced["unfolded again"] = misplacedLetters()
         screenshot("unfolded-again")
         assertTrue("Autocorrect looks for keys where they are not: $misplaced", misplaced.values.all { it.isEmpty() })

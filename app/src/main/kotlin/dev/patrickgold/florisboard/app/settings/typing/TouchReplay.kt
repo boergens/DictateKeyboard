@@ -83,12 +83,13 @@ internal fun TouchReplay(word: LoggedWord, keyboard: LoggedKeyboard, replays: In
         ) {
             Canvas(modifier = Modifier.fillMaxWidth().aspectRatio(width / height)) {
                 val unit = size.width / width
-                val label = TextStyle(color = colors.onSurface, fontSize = (unit * 0.38f).toSp())
+                val label = TextStyle(color = colors.onSurface, fontSize = (unit * 0.34f).toSp())
                 for (key in keyboard.keys) {
                     drawKey(key, left, top, unit, colors.surface)
                     val char = key.code.takeIf { it > 32 }?.toChar() ?: continue
                     val text = measurer.measure(char.toString(), label)
-                    val middle = Offset((key.centerX - left) * unit, (key.centerY - top) * unit)
+                    // High up, as the middle is where the finger aims and its mark will be.
+                    val middle = Offset((key.centerX - left) * unit, (key.top + key.height * 0.24f - top) * unit)
                     drawText(text, topLeft = middle - Offset(text.size.width / 2f, text.size.height / 2f))
                 }
             }
@@ -109,7 +110,7 @@ internal fun TouchReplay(word: LoggedWord, keyboard: LoggedKeyboard, replays: In
                     val y = tap.y ?: continue
                     val point = place(x, y)
                     if (tap.isClose) {
-                        keyboard.find(tap.neighbour!!.first())?.let { drawKey(it, left, top, unit, colors.tertiary.copy(alpha = down), Stroke(unit * 0.03f)) }
+                        keyboard.find(tap.neighbour!!.first())?.let { drawKey(it, left, top, unit, MEANT.copy(alpha = down), Stroke(unit * 0.03f)) }
                     }
                     if (tap.major != null) {
                         val area = Size((tap.minor ?: tap.major) * unit, tap.major * unit) * (0.4f + 0.6f * down)
@@ -127,8 +128,8 @@ internal fun TouchReplay(word: LoggedWord, keyboard: LoggedKeyboard, replays: In
                 if (shown > 0f) {
                     for ((i, key) in meant) {
                         val tap = word.taps[i]
-                        drawKey(key, left, top, unit, colors.tertiary.copy(alpha = 0.35f * shown))
-                        drawArrow(place(tap.x!!, tap.y!!), place(key.centerX, key.centerY), shown, colors.tertiary, unit)
+                        drawKey(key, left, top, unit, MEANT.copy(alpha = 0.30f * shown))
+                        drawArrow(place(tap.x!!, tap.y!!), place(key.centerX, key.centerY), shown, MEANT, unit)
                     }
                 }
             }
@@ -140,6 +141,9 @@ internal fun TouchReplay(word: LoggedWord, keyboard: LoggedKeyboard, replays: In
         )
     }
 }
+
+/** The key that was near or meant. No colour of the theme, because it has to stand out from all of them, light and dark. */
+private val MEANT = Color(0xFFE07B00)
 
 private fun DrawScope.drawKey(
     key: LoggedKeyboard.Key, left: Float, top: Float, unit: Float, color: Color,

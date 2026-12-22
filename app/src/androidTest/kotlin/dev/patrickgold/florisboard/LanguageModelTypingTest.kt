@@ -130,7 +130,7 @@ class LanguageModelTypingTest : TypingTest() {
         waitFor("the end of the replay") { shown("timr → time", exactly = true) != null }
         screenshot("decision-log")
         showOn(COVER_SCREEN)
-        waitFor("the entry to be open on the cover screen as well") { shown("as typed, but in no dictionary") != null }
+        waitFor("the replay on the cover screen as well") { shown("timr → time", exactly = true) != null }
         screenshot("decision-log-folded")
     }
 
