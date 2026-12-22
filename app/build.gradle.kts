@@ -358,6 +358,18 @@ val verifyBergamotLib by tasks.registering {
 }
 tasks.named("preBuild").configure { dependsOn(verifyBergamotLib) }
 
+// On-device language model: libfold_llm.so and llama.cpp's own libraries, built by tools/llm/build-android.sh
+// and not committed either.
+val verifyLanguageModelLib by tasks.registering {
+    val library = layout.projectDirectory.file("src/main/jniLibs/arm64-v8a/libfold_llm.so").asFile
+    doLast {
+        if (!library.exists()) {
+            throw GradleException("Missing libfold_llm.so for arm64-v8a.\n\nRun:  tools/llm/build-android.sh")
+        }
+    }
+}
+tasks.named("preBuild").configure { dependsOn(verifyLanguageModelLib) }
+
 fun getGitCommitHash(short: Boolean = false): Provider<String> {
     if (!File(".git").exists()) {
         return providers.provider { "null" }

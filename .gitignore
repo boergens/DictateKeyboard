@@ -105,3 +105,6 @@ cloud/.wrangler/
 .wrangler/
 cloud/.dev.vars
 cloud/dist/
+
+# llama.cpp sources and build output for the on-device language model (tools/llm/build-android.sh)
+tools/llm/build/

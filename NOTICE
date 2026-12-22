@@ -103,3 +103,20 @@ tools/pinyin-dict/generate.py; see tools/pinyin-dict/ATTRIBUTION.md.
     P. Lison & J. Tiedemann (2016), "OpenSubtitles2016: Extracting Large Parallel
     Corpora from Movie and TV Subtitles", LREC 2016. Only aggregate word counts
     are used; no source text is redistributed.
+
+================================================================================
+On-device language model (Fold Keyboard)
+================================================================================
+
+    llama.cpp and ggml — https://github.com/ggml-org/llama.cpp (MIT)
+    Copyright (c) 2023-2026 The ggml authors
+    Arm KleidiAI — https://github.com/ARM-software/kleidiai (Apache-2.0, BSD-3-Clause)
+    Copyright Arm Limited and/or its affiliates
+
+The models are downloaded on demand from Hugging Face, unmodified, and are not
+part of this source distribution.
+
+    Qwen3.5 0.8B by the Qwen team, Alibaba Cloud (Apache-2.0); GGUF conversion by
+    Unsloth — https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF
+    Gemma 4 E2B by Google DeepMind (Apache-2.0) —
+    https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf

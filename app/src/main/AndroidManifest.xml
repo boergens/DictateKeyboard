@@ -152,6 +152,19 @@
             android:process=":translate"
             android:exported="false"/>
 
+        <!-- The phone's own OpenCL driver, through which llama.cpp reaches the GPU. Apps have had to ask for
+             such a library by name since Android 12, and not every phone has it. -->
+        <uses-native-library
+            android:name="libOpenCL.so"
+            android:required="false"/>
+
+        <!-- Benchmark of the on-device language models. Its own process, so that every run starts cold and a
+             crashing GPU driver takes neither the settings nor the keyboard with it. -->
+        <service
+            android:name="dev.patrickgold.florisboard.ime.nlp.llm.BenchmarkService"
+            android:process=":llm"
+            android:exported="false"/>
+
         <!-- System-wide voice input via the standard RecognitionService API (issue #67), like FUTO Voice
              Input. Bound only by the OS via BIND_RECOGNITION_SERVICE. Select Dictate as the device's
              recognition service to dictate through it from any app/keyboard that honours it. -->

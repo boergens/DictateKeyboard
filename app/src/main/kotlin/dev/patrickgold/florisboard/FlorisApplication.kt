@@ -82,7 +82,7 @@ class FlorisApplication : Application() {
         // The translation engine's process (issue #424) runs one service and touches none of this: the
         // preference store, the dictionaries, the Wear publisher would all be a second copy of the
         // keyboard in memory, in the process that exists precisely to keep memory out of the keyboard.
-        if (isTranslationEngineProcess()) return
+        if (isEngineProcess()) return
         // Mutual TLS (#498): the network code asks for a client certificate by its KeyChain alias, during a
         // handshake and so off the main thread, and KeyChain needs a Context to answer.
         dev.patrickgold.florisboard.dictate.provider.ClientCertificates.resolver = { alias ->
@@ -119,13 +119,14 @@ class FlorisApplication : Application() {
         }
     }
 
-    private fun isTranslationEngineProcess(): Boolean {
+    /** The translation engine's process and the language model's, which is kept apart for the same reasons. */
+    private fun isEngineProcess(): Boolean {
         val name = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
             Application.getProcessName()
         } else {
             runCatching { java.io.File("/proc/self/cmdline").readText().trimEnd('\u0000') }.getOrNull()
         }
-        return name?.endsWith(":translate") == true
+        return name?.endsWith(":translate") == true || name?.endsWith(":llm") == true
     }
 
     override fun onTrimMemory(level: Int) {

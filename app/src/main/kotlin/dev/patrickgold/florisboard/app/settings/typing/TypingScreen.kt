@@ -238,5 +238,12 @@ fun TypingScreen() = FlorisScreen {
             )
         }
 
+        PreferenceGroup(title = stringRes(R.string.llm_benchmark__models)) {
+            Preference(
+                title = stringRes(R.string.llm_benchmark__title),
+                summary = stringRes(R.string.llm_benchmark__entry_summary),
+                onClick = { navController.navigate(Routes.Settings.LanguageModelBenchmark) },
+            )
+        }
     }
 }

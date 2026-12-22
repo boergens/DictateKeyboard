@@ -49,4 +49,30 @@
     <!-- Media strings -->
     <string name="media__tab__emoticons_label" translatable="false">;-)</string>
     <string name="media__tab__kaomoji_label" translatable="false">(^-^*)/</string>
+
+    <!-- Benchmark of the on-device language models: a tool for building this fork, so it speaks English only. -->
+    <string name="llm_benchmark__title" translatable="false">Language model benchmark</string>
+    <string name="llm_benchmark__intro" translatable="false">Measures how fast this phone can run the language models that may take over autocorrect and next-word prediction, and what that costs in heat and battery. It types prepared sentences; nothing you write is used.</string>
+    <string name="llm_benchmark__entry_summary" translatable="false">Time the models that may take over autocorrect</string>
+    <string name="llm_benchmark__models" translatable="false">Models</string>
+    <string name="llm_benchmark__model_download" translatable="false">Tap to download ({size})</string>
+    <string name="llm_benchmark__model_loading" translatable="false">{percent} % of {size}, tap to cancel</string>
+    <string name="llm_benchmark__model_failed" translatable="false">Download failed: {error}. Tap to try again.</string>
+    <string name="llm_benchmark__model_installed" translatable="false">Ready ({size}). Tap to delete.</string>
+    <string name="llm_benchmark__start" translatable="false">Start the benchmark</string>
+    <string name="llm_benchmark__stop" translatable="false">Stop</string>
+    <string name="llm_benchmark__advice" translatable="false">Takes about 6 minutes per model. For a true battery reading, unplug the phone, keep this screen open and leave it alone until it is done.</string>
+    <string name="llm_benchmark__running" translatable="false">{step} of {steps}: speed of {model} on {processor}</string>
+    <string name="llm_benchmark__running_typing" translatable="false">{step} of {steps}: typing with {model} on {processor} to measure heat and battery</string>
+    <string name="llm_benchmark__results" translatable="false">Results</string>
+    <string name="llm_benchmark__result_typing" translatable="false">{name}, steady typing</string>
+    <string name="llm_benchmark__result_speed" translatable="false">Judge a word {fix} ms, guess the next {next} ms, read a word {read} ms. {memory} MB of memory.</string>
+    <string name="llm_benchmark__result_power" translatable="false">{idle} mW idle, {typing} mW typing. {from} °C to {to} °C.</string>
+    <string name="llm_benchmark__result_power_charging" translatable="false">{from} °C to {to} °C. No battery reading: the phone was charging.</string>
+    <string name="llm_benchmark__result_failed" translatable="false">Failed: {error}</string>
+    <string name="llm_benchmark__post" translatable="false">Post to GitHub</string>
+    <string name="llm_benchmark__share" translatable="false">Share</string>
+    <string name="llm_benchmark__mobile_data_title" translatable="false">Not on Wi-Fi</string>
+    <string name="llm_benchmark__mobile_data_message" translatable="false">This download is {size} and would use mobile data.</string>
+    <string name="llm_benchmark__mobile_data_confirm" translatable="false">Download anyway</string>
 </resources>

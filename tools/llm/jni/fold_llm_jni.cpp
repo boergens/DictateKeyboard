@@ -1,0 +1,161 @@
+/*
+ * JNI bridge to a language model running in llama.cpp (tools/llm/src/word_model.h).
+ *
+ * Text crosses as UTF-8 byte arrays, because JNI's own "UTF" is not UTF-8. A model that cannot be run
+ * surfaces as a Java RuntimeException.
+ */
+
+#include <android/log.h>
+#include <dlfcn.h>
+#include <jni.h>
+#include <stdlib.h>
+
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "ggml-backend.h"
+#include "llama.h"
+#include "word_model.h"
+
+namespace {
+
+constexpr const char * TAG = "FoldLlm";
+
+// The same CPU code compiled for several generations of processors (GGML_CPU_ALL_VARIANTS). ggml picks
+// the best one by listing a folder, but an installed app's libraries stay inside the APK, where there is
+// no folder to list. They can still be opened by name, so each is asked for its score that way.
+constexpr const char * CPU_LIBRARIES[] = {
+    "libggml-cpu-android_armv9.2_2.so", "libggml-cpu-android_armv9.2_1.so", "libggml-cpu-android_armv9.0_1.so",
+    "libggml-cpu-android_armv8.6_1.so", "libggml-cpu-android_armv8.2_2.so", "libggml-cpu-android_armv8.2_1.so",
+    "libggml-cpu-android_armv8.0_1.so", "libggml-cpu.so",
+};
+
+std::string loadCpu() {
+    std::string best;
+    int bestScore = 0;
+    for (const char * name : CPU_LIBRARIES) {
+        void * library = dlopen(name, RTLD_NOW | RTLD_LOCAL);
+        if (library == nullptr) continue;
+        const auto score = reinterpret_cast<int (*)()>(dlsym(library, "ggml_backend_score"));
+        const int value = score != nullptr ? score() : 1;
+        dlclose(library);
+        if (value > bestScore) {
+            bestScore = value;
+            best = name;
+        }
+    }
+    if (best.empty() || ggml_backend_load(best.c_str()) == nullptr) {
+        throw std::runtime_error("no CPU library fits this processor");
+    }
+    return best;
+}
+
+void log(ggml_log_level level, const char * text, void *) {
+    if (level == GGML_LOG_LEVEL_ERROR) __android_log_write(ANDROID_LOG_ERROR, TAG, text);
+    else if (level == GGML_LOG_LEVEL_WARN) __android_log_write(ANDROID_LOG_WARN, TAG, text);
+    else if (level == GGML_LOG_LEVEL_INFO) __android_log_write(ANDROID_LOG_INFO, TAG, text);
+}
+
+void throwJava(JNIEnv * env, const char * message) {
+    jclass type = env->FindClass("java/lang/RuntimeException");
+    if (type != nullptr) env->ThrowNew(type, message);
+}
+
+std::string fromBytes(JNIEnv * env, jbyteArray bytes) {
+    std::string out(static_cast<size_t>(env->GetArrayLength(bytes)), '\0');
+    env->GetByteArrayRegion(bytes, 0, static_cast<jsize>(out.size()), reinterpret_cast<jbyte *>(out.data()));
+    return out;
+}
+
+jbyteArray toBytes(JNIEnv * env, const std::string & text) {
+    jbyteArray out = env->NewByteArray(static_cast<jsize>(text.size()));
+    if (out != nullptr) {
+        env->SetByteArrayRegion(out, 0, static_cast<jsize>(text.size()), reinterpret_cast<const jbyte *>(text.data()));
+    }
+    return out;
+}
+
+template <typename R, typename F>
+R guarded(JNIEnv * env, R otherwise, F && work) {
+    try {
+        return work();
+    } catch (const std::exception & e) {
+        throwJava(env, e.what());
+    } catch (...) {
+        throwJava(env, "unknown native error");
+    }
+    return otherwise;
+}
+
+WordModel & model(jlong handle) { return *reinterpret_cast<WordModel *>(handle); }
+
+} // namespace
+
+#define JNI(type, name) extern "C" JNIEXPORT type JNICALL Java_dev_patrickgold_florisboard_ime_nlp_llm_LanguageModelNative_##name
+
+// Loads the processor code, once per process, and says what was found. [cache] is a folder where the GPU
+// driver's compiled programs are kept, since compiling them takes long.
+JNI(jbyteArray, start)(JNIEnv * env, jclass, jboolean gpu, jbyteArray cache) {
+    return guarded<jbyteArray>(env, nullptr, [&] {
+        llama_log_set(log, nullptr);
+        std::string info = loadCpu();
+        if (gpu) {
+            setenv("GGML_OPENCL_KERNEL_CACHE_DIR", fromBytes(env, cache).c_str(), 1);
+            if (ggml_backend_load("libggml-opencl.so") == nullptr) {
+                throw std::runtime_error("the GPU library cannot be loaded: this phone offers apps no OpenCL");
+            }
+            ggml_backend_dev_t device = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
+            if (device == nullptr) throw std::runtime_error("OpenCL has no GPU that llama.cpp supports");
+            info += std::string("; ") + ggml_backend_dev_description(device);
+        }
+        llama_backend_init();
+        return toBytes(env, info + "; " + llama_print_system_info());
+    });
+}
+
+JNI(jlong, load)(JNIEnv * env, jclass, jbyteArray path, jboolean gpu, jint threads, jbyteArray hint) {
+    return guarded<jlong>(env, 0, [&] {
+        WordModelParams params;
+        params.path = fromBytes(env, path);
+        params.gpu = gpu;
+        params.threads = threads;
+        params.hint = fromBytes(env, hint);
+        return reinterpret_cast<jlong>(new WordModel(params));
+    });
+}
+
+JNI(void, free)(JNIEnv *, jclass, jlong handle) { delete reinterpret_cast<WordModel *>(handle); }
+
+JNI(void, setContext)(JNIEnv * env, jclass, jlong handle, jbyteArray text) {
+    guarded<int>(env, 0, [&] { model(handle).setContext(fromBytes(env, text)); return 0; });
+}
+
+JNI(jfloatArray, score)(JNIEnv * env, jclass, jlong handle, jobjectArray words) {
+    return guarded<jfloatArray>(env, nullptr, [&] {
+        std::vector<std::string> list;
+        const jsize count = env->GetArrayLength(words);
+        for (jsize i = 0; i < count; i++) {
+            auto word = static_cast<jbyteArray>(env->GetObjectArrayElement(words, i));
+            list.push_back(fromBytes(env, word));
+            env->DeleteLocalRef(word);
+        }
+        const std::vector<float> scores = model(handle).score(list);
+        jfloatArray out = env->NewFloatArray(count);
+        if (out != nullptr) env->SetFloatArrayRegion(out, 0, count, scores.data());
+        return out;
+    });
+}
+
+JNI(jobjectArray, predict)(JNIEnv * env, jclass, jlong handle, jint count, jint paths, jint steps) {
+    return guarded<jobjectArray>(env, nullptr, [&] {
+        const std::vector<std::string> words = model(handle).predict(count, paths, steps);
+        jobjectArray out = env->NewObjectArray(static_cast<jsize>(words.size()), env->FindClass("[B"), nullptr);
+        for (size_t i = 0; out != nullptr && i < words.size(); i++) {
+            jbyteArray word = toBytes(env, words[i]);
+            env->SetObjectArrayElement(out, static_cast<jsize>(i), word);
+            env->DeleteLocalRef(word);
+        }
+        return out;
+    });
+}

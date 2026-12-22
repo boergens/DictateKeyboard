@@ -34,13 +34,16 @@ jobs:
           path: |
             app/libs
             app/src/main/jniLibs
-          key: native-${{ hashFiles('tools/bergamot/**', 'tools/fetch-sherpa-onnx.sh', 'gradle/tools.versions.toml') }}
+          key: native-${{ hashFiles('tools/bergamot/**', 'tools/llm/**', 'tools/fetch-sherpa-onnx.sh', 'gradle/tools.versions.toml') }}
       - name: Fetch sherpa-onnx
         if: steps.cache.outputs.cache-hit != 'true'
         run: tools/fetch-sherpa-onnx.sh
       - name: Build the translation library
         if: steps.cache.outputs.cache-hit != 'true'
         run: tools/bergamot/build-android.sh
+      - name: Build the language model library
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: tools/llm/build-android.sh
       - uses: actions/upload-artifact@v4
         with:
           name: native
@@ -136,6 +139,15 @@ jobs:
           adb shell am instrument -w -e class dev.patrickgold.florisboard.FoldableSplitKeyboardTest \
             io.github.boergens.keyboard.debug.test/androidx.test.runner.AndroidJUnitRunner | tee result.txt
           grep -q '^OK (' result.txt
+      - name: Test the language model
+        if: ${{ !cancelled() }}
+        run: |
+          curl -fsSL -o stories260K.gguf https://huggingface.co/ggml-org/models/resolve/499bc8821c6b12b4e53c5bffcb21ec206f212d81/tinyllamas/stories260K.gguf
+          echo "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d  stories260K.gguf" | sha256sum -c -
+          adb push stories260K.gguf /data/local/tmp/
+          adb shell am instrument -w -e class dev.patrickgold.florisboard.LanguageModelBenchmarkTest \
+            io.github.boergens.keyboard.debug.test/androidx.test.runner.AndroidJUnitRunner | tee result-llm.txt
+          grep -q '^OK (' result-llm.txt
       - name: Collect the screenshots
         if: always()
         run: |
@@ -148,6 +160,7 @@ jobs:
           path: |
             screenshots
             result.txt
+            result-llm.txt
             logcat.txt
             emulator.log
 
