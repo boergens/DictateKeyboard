@@ -121,7 +121,9 @@ struct WordModel::Impl {
 WordModel::WordModel(const WordModelParams & params) : impl(new Impl) {
     Impl & m = *impl;
     llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = params.gpu ? 999 : 0;
+    mp.n_gpu_layers = params.gpu || params.device ? 999 : 0;
+    ggml_backend_dev_t devices[] = { params.device, nullptr };
+    if (params.device) mp.devices = devices;
     m.model = llama_model_load_from_file(params.path.c_str(), mp);
     if (!m.model) fail("the model file cannot be loaded");
     m.vocab = llama_model_get_vocab(m.model);
@@ -227,6 +229,41 @@ std::vector<float> WordModel::score(const std::vector<std::string> & words) {
         }
     }
     return scores;
+}
+
+WordModel::Choice WordModel::choose(
+    const std::vector<std::string> & words, const std::vector<float> & evidence, float weight, int keep) {
+    Impl & m = *impl;
+    Choice choice;
+    std::vector<std::pair<float, int>> hopes; // the most a word can still reach, and which one
+    for (size_t w = 0; w < words.size(); w++) {
+        const auto tokens = m.tokenize((m.atStart || m.addsSpace ? "" : " ") + words[w], false);
+        if (tokens.empty()) fail("a candidate is empty");
+        hopes.push_back({ weight * (m.next[tokens[0]] - m.nextSoftmax.norm) + evidence[w], (int) w });
+    }
+    std::sort(hopes.begin(), hopes.end(), [](const auto & a, const auto & b) { return a.first > b.first; });
+    if (keep >= 0) {
+        std::stable_partition(hopes.begin(), hopes.end(), [&](const auto & h) { return h.second == keep; });
+    }
+    for (size_t at = 0; at < hopes.size();) {
+        // A few at a time: enough to be worth a run of the model, few enough to learn from.
+        std::vector<int> round;
+        for (; at < hopes.size() && round.size() < 4; at++) {
+            if (choice.best >= 0 && hopes[at].first <= choice.score) { at = hopes.size(); break; }
+            round.push_back(hopes[at].second);
+        }
+        if (round.empty()) break;
+        std::vector<std::string> texts;
+        for (int w : round) texts.push_back(words[w]);
+        const auto scores = score(texts);
+        choice.evaluated += (int) round.size();
+        for (size_t i = 0; i < round.size(); i++) {
+            const float total = weight * scores[i] + evidence[round[i]];
+            if (round[i] == keep) choice.keptScore = total;
+            if (choice.best < 0 || total > choice.score) { choice.best = round[i]; choice.score = total; }
+        }
+    }
+    return choice;
 }
 
 std::vector<std::string> WordModel::predict(int count, int paths, int steps) {

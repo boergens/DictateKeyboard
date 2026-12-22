@@ -7,9 +7,13 @@
 #include <string>
 #include <vector>
 
+struct ggml_backend_device;
+
 struct WordModelParams {
     std::string path;
+    // Run on whatever llama.cpp finds besides the CPU, or on [device] and nothing else.
     bool gpu = false;
+    ggml_backend_device * device = nullptr;
     int threads = 4;
     // Put in front of every text, e.g. what kind of text it is. Computed once and kept.
     std::string hint;
@@ -28,6 +32,19 @@ public:
     // For each word, the log-probability that it comes next *and ends there*. Without the second half
     // "the" would win over "then" merely for being its beginning.
     std::vector<float> score(const std::vector<std::string> & words);
+
+    struct Choice {
+        int best = -1;
+        float score = 0;      // of the best word
+        float keptScore = 0;  // of the word that was asked for by [keep]
+        int evaluated = 0;    // how many words had to be looked at in full
+    };
+
+    // The word with the highest weight * score(word) + evidence[word], and nothing about the others, which
+    // is what makes it cheap: a word is never likelier than its first piece, and how likely every first
+    // piece is, is known before anything is computed. Most candidates are out of the race there.
+    // The word at [keep], if any, is scored in any case.
+    Choice choose(const std::vector<std::string> & words, const std::vector<float> & evidence, float weight, int keep = -1);
 
     // The most likely next words, best first. [paths] first pieces are followed for up to [steps] more.
     std::vector<std::string> predict(int count, int paths = 12, int steps = 6);

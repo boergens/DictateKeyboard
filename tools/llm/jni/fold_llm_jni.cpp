@@ -51,7 +51,20 @@ std::string loadCpu() {
     return best;
 }
 
+// What the libraries said last, to be passed on with an error: the phone it happens on is out of reach of a
+// debugger. And where the model ended up, which tells a run on the Hexagon from one that fell back.
+std::string complaints, placement;
+
 void log(ggml_log_level level, const char * text, void *) {
+    const std::string line(text);
+    if (level == GGML_LOG_LEVEL_ERROR || level == GGML_LOG_LEVEL_WARN) {
+        complaints += line;
+        if (complaints.size() > 700) complaints.erase(0, complaints.size() - 700);
+    }
+    if (line.find("offloaded ") != std::string::npos || line.find("Hexagon Arch") != std::string::npos
+        || line.find("model buffer size") != std::string::npos) {
+        placement += line;
+    }
     if (level == GGML_LOG_LEVEL_ERROR) __android_log_write(ANDROID_LOG_ERROR, TAG, text);
     else if (level == GGML_LOG_LEVEL_WARN) __android_log_write(ANDROID_LOG_WARN, TAG, text);
     else if (level == GGML_LOG_LEVEL_INFO) __android_log_write(ANDROID_LOG_INFO, TAG, text);
@@ -81,11 +94,22 @@ R guarded(JNIEnv * env, R otherwise, F && work) {
     try {
         return work();
     } catch (const std::exception & e) {
-        throwJava(env, e.what());
+        throwJava(env, (e.what() + (complaints.empty() ? "" : ": " + complaints)).c_str());
+        complaints.clear();
     } catch (...) {
         throwJava(env, "unknown native error");
     }
     return otherwise;
+}
+
+// Where the model runs when that is not the CPU. The numbers are those of Processor.kt.
+constexpr int GPU = 1, NPU = 2;
+ggml_backend_dev_t accelerator = nullptr;
+
+ggml_backend_dev_t loadAccelerator(const char * library, const char * problem) {
+    ggml_backend_reg_t registry = ggml_backend_load(library);
+    if (registry == nullptr || ggml_backend_reg_dev_count(registry) == 0) throw std::runtime_error(problem);
+    return ggml_backend_reg_dev_get(registry, 0);
 }
 
 WordModel & model(jlong handle) { return *reinterpret_cast<WordModel *>(handle); }
@@ -95,30 +119,39 @@ WordModel & model(jlong handle) { return *reinterpret_cast<WordModel *>(handle);
 #define JNI(type, name) extern "C" JNIEXPORT type JNICALL Java_dev_patrickgold_florisboard_ime_nlp_llm_LanguageModelNative_##name
 
 // Loads the processor code, once per process, and says what was found. [cache] is a folder where the GPU
-// driver's compiled programs are kept, since compiling them takes long.
-JNI(jbyteArray, start)(JNIEnv * env, jclass, jboolean gpu, jbyteArray cache) {
+// driver's compiled programs are kept, since compiling them takes long; [libraries] is where the app's own
+// libraries lie as files, from where the Hexagon fetches its half of the code; [power] is its power mode.
+JNI(jbyteArray, start)(JNIEnv * env, jclass, jint processor, jbyteArray cache, jbyteArray libraries, jbyteArray power) {
     return guarded<jbyteArray>(env, nullptr, [&] {
         llama_log_set(log, nullptr);
         std::string info = loadCpu();
-        if (gpu) {
+        if (processor == GPU) {
             setenv("GGML_OPENCL_KERNEL_CACHE_DIR", fromBytes(env, cache).c_str(), 1);
-            if (ggml_backend_load("libggml-opencl.so") == nullptr) {
-                throw std::runtime_error("the GPU library cannot be loaded: this phone offers apps no OpenCL");
-            }
-            ggml_backend_dev_t device = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
-            if (device == nullptr) throw std::runtime_error("OpenCL has no GPU that llama.cpp supports");
-            info += std::string("; ") + ggml_backend_dev_description(device);
+            accelerator = loadAccelerator("libggml-opencl.so", "this phone offers apps no OpenCL that llama.cpp supports");
+        } else if (processor == NPU) {
+            setenv("ADSP_LIBRARY_PATH", fromBytes(env, libraries).c_str(), 1);
+            setenv("GGML_HEXAGON_POWER_MODE", fromBytes(env, power).c_str(), 1);
+            // With it Qwen3.5 answers nonsense: https://github.com/ggml-org/llama.cpp/issues/32994
+            setenv("GGML_HEXAGON_HOSTBUF", "0", 1);
+            accelerator = loadAccelerator("libggml-hexagon.so", "the Hexagon cannot be used by this app");
+        }
+        if (accelerator != nullptr) {
+            info += std::string("; ") + ggml_backend_dev_name(accelerator) + " " + ggml_backend_dev_description(accelerator);
         }
         llama_backend_init();
         return toBytes(env, info + "; " + llama_print_system_info());
     });
 }
 
-JNI(jlong, load)(JNIEnv * env, jclass, jbyteArray path, jboolean gpu, jint threads, jbyteArray hint) {
+// Where the last loaded model lies, in llama.cpp's words.
+JNI(jbyteArray, placement)(JNIEnv * env, jclass) { return toBytes(env, placement); }
+
+JNI(jlong, load)(JNIEnv * env, jclass, jbyteArray path, jint threads, jbyteArray hint) {
     return guarded<jlong>(env, 0, [&] {
+        placement.clear();
         WordModelParams params;
         params.path = fromBytes(env, path);
-        params.gpu = gpu;
+        params.device = accelerator;
         params.threads = threads;
         params.hint = fromBytes(env, hint);
         return reinterpret_cast<jlong>(new WordModel(params));
@@ -131,7 +164,8 @@ JNI(void, setContext)(JNIEnv * env, jclass, jlong handle, jbyteArray text) {
     guarded<int>(env, 0, [&] { model(handle).setContext(fromBytes(env, text)); return 0; });
 }
 
-JNI(jfloatArray, score)(JNIEnv * env, jclass, jlong handle, jobjectArray words) {
+// {index of the best word, its score, the score of the word at [keep], how many were looked at in full}
+JNI(jfloatArray, choose)(JNIEnv * env, jclass, jlong handle, jobjectArray words, jfloatArray evidence, jfloat weight, jint keep) {
     return guarded<jfloatArray>(env, nullptr, [&] {
         std::vector<std::string> list;
         const jsize count = env->GetArrayLength(words);
@@ -140,9 +174,13 @@ JNI(jfloatArray, score)(JNIEnv * env, jclass, jlong handle, jobjectArray words) 
             list.push_back(fromBytes(env, word));
             env->DeleteLocalRef(word);
         }
-        const std::vector<float> scores = model(handle).score(list);
-        jfloatArray out = env->NewFloatArray(count);
-        if (out != nullptr) env->SetFloatArrayRegion(out, 0, count, scores.data());
+        std::vector<float> weights(count);
+        if (env->GetArrayLength(evidence) != count) throw std::runtime_error("one piece of evidence per word");
+        env->GetFloatArrayRegion(evidence, 0, count, weights.data());
+        const WordModel::Choice choice = model(handle).choose(list, weights, weight, keep);
+        const jfloat values[] = { (jfloat) choice.best, choice.score, choice.keptScore, (jfloat) choice.evaluated };
+        jfloatArray out = env->NewFloatArray(4);
+        if (out != nullptr) env->SetFloatArrayRegion(out, 0, 4, values);
         return out;
     });
 }
