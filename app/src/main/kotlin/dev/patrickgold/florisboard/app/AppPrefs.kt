@@ -1808,6 +1808,12 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
             key = "suggestion__decision_log",
             default = false,
         )
+        // Reads every word from all its presses at once and shows the likeliest as it is typed (LiveReader).
+        // Off, a word is only looked at when it ends.
+        val liveReading = boolean(
+            key = "suggestion__live_reading",
+            default = true,
+        )
         val languageModelChoice = enum(
             key = "suggestion__language_model_choice",
             default = LanguageModelChoice.AUTOMATIC,

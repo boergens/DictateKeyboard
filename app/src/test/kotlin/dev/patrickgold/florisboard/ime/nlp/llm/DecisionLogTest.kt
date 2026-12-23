@@ -107,6 +107,34 @@ class DecisionLogTest {
     }
 
     @Test
+    fun `a word that was read tells what it might have been, and is in doubt only if that was close`() {
+        val read = timr.copy(
+            outcome = Outcome.READ, lead = null, neededLead = null, engine = null, waitedMillis = null,
+            choices = listOf(LoggedChoice("time", -1.4f, -2.1f), LoggedChoice("timr", 0f, -14f, isUnknown = true), LoggedChoice("tim", -9f, -13f)),
+        )
+        assertEquals(
+            """
+            Read out of all presses together.
+            Pressed: t · i · m · r (close to e)
+              r missed by 0.45 of a key, e was 0.55 away
+            Before it: “once upon a”
+            Expected here: time, day (right, number 1)
+            Scores, higher is better (fingers + sentence):
+              time: −2.1 = −1.4 + −0.7
+              tim: −13.0 = −9.0 + −4.0
+              timr: −14.0 = 0.0 + −14.0  ← as typed, but in no dictionary
+            Gemma on the Hexagon
+            """.trimIndent(),
+            read.explain(),
+        )
+        assertTrue(read.isInDoubt)
+        val clear = read.copy(typed = "time")
+        assertFalse(clear.isInDoubt)
+        assertTrue(clear.copy(choices = listOf(LoggedChoice("time", 0f, -2f), LoggedChoice("tine", 0f, -4f))).isInDoubt)
+        assertContains(clear.explain(), "Read as typed.")
+    }
+
+    @Test
     fun `taking a correction back marks the last one of its kind, once`() {
         val other = timr.copy(typed = "teh", result = "the")
         val once = DecisionLog.undone(listOf(other, timr, timr), "timr", "time")

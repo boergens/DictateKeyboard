@@ -59,6 +59,21 @@ internal class Lexicon private constructor(
         return if (isOver) sum + letters[(a * 27 + b) * 27] else sum
     }
 
+    /** The places of the words typed like [word] that [what] is true of. */
+    inline fun find(word: String, what: (String) -> Boolean): List<Int> {
+        val key = CandidatePool.plain(word)
+        val range = index.rangeOf(key)
+        if (range < 0) return emptyList()
+        val hi = (range and 0xFFFFFFFFL).toInt()
+        val out = ArrayList<Int>(1)
+        var i = (range ushr 32).toInt()
+        while (i < hi && plain[i].length == key.length) {
+            if (what(written[i])) out += i
+            i++
+        }
+        return out
+    }
+
     companion object {
         /** The dictionaries' numbers, 128 to 255, are the logarithm of how often a word was counted. This is what they span. */
         private const val SPAN = 12f

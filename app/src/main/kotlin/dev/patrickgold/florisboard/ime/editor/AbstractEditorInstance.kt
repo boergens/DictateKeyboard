@@ -433,6 +433,53 @@ abstract class AbstractEditorInstance(context: Context) {
         return true
     }
 
+    /** Puts [text] in the place of the word being composed, which goes on being composed. */
+    protected open fun rewriteComposingText(text: String): Boolean {
+        val ic = currentInputConnection() ?: return false
+        val content = activeContent
+        val range = content.composing
+        if (activeInfo.isRawInputEditor || range.isNotValid || content.selection.isSelectionMode || range.end != content.selection.end) return false
+        rewrite(ic, content, range, text, behind = "")
+        return true
+    }
+
+    /**
+     * Puts [text] in the place of [word], which has ended with one more character before the cursor. False if it
+     * is not there any more, which the editor itself is asked about.
+     */
+    fun rewriteFinishedWord(word: String, text: String): Boolean {
+        val ic = currentInputConnection() ?: return false
+        val content = activeContent
+        if (activeInfo.isRawInputEditor || word.isEmpty() || !content.selection.isCursorMode) return false
+        val there = ic.getTextBeforeCursor(word.length + 1, 0)?.toString() ?: return false
+        val behind = there.takeLast(1)
+        if (there != word + behind || !content.textBeforeSelection.endsWith(there) || behind.first().isLetterOrDigit()) return false
+        val end = content.selection.start
+        rewrite(ic, content, EditorRange(end - there.length, end), text + behind, behind)
+        return true
+    }
+
+    /** [range] ends at the cursor. */
+    private fun rewrite(ic: InputConnection, content: EditorContent, range: EditorRange, text: String, behind: String) = runBlocking {
+        val newContent = content.generateCopy(
+            selection = EditorRange.cursor(range.start + text.length),
+            textBeforeSelection = content.textBeforeSelection.dropLast(range.length) + text,
+            selectedText = "",
+        )
+        ic.beginBatchEdit()
+        // The editor says nothing about a change that leaves the cursor where it is, so nobody would ever
+        // take such a content out of the queue.
+        if (newContent.selection == content.selection && expectedContentQueue.peekNewestOrNull() == null) {
+            activeContent = newContent
+        } else {
+            expectedContentQueue.push(newContent)
+        }
+        ic.setComposingRegion(range.start, range.end)
+        ic.setComposingText(text, 1)
+        if (behind.isEmpty()) ic.setComposingRegion(newContent.composing) else ic.finishComposingText()
+        ic.endBatchEdit()
+    }
+
     open fun finalizeComposingText(text: String): Boolean {
         val content = activeContent
         return finalizeComposingText(text, content.composing, content.composingText)

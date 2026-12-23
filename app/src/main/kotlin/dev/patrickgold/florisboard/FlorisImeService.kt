@@ -406,6 +406,7 @@ class FlorisImeService : LifecycleInputMethodService() {
             allowed = !editorInfo.isRawInputEditor && activeState.keyVariation != KeyVariation.PASSWORD,
             languages = subtypeManager.subtypes.map { it.primaryLocale.base },
         )
+        nlpManager.prepareReading()
 
         // Typed snippet triggers (issue #283) are plain local text and must work without rewording ever
         // being switched on — so they get their own refresh here rather than riding on the prompt strip's.

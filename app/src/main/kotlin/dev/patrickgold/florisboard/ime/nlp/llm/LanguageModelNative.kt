@@ -38,6 +38,21 @@ internal object LanguageModelNative {
         model: Long, words: Array<ByteArray>, evidence: FloatArray, weight: Float, keep: Int,
     ): FloatArray
 
+    /** The first piece of every word in [words], one per line, as it follows the text or, [atStart], nothing. */
+    @JvmStatic external fun firstPieces(model: Long, words: ByteArray, atStart: Boolean): IntArray
+
+    /**
+     * How likely each of [pieces] is to come next: its negative logarithm in eighths as an unsigned byte. Costs
+     * next to nothing, because it is known as soon as the text has been read.
+     */
+    @JvmStatic external fun expect(model: Long, pieces: IntArray): ByteArray
+
+    /** Whether nothing stands in front of the next word, or a line break. */
+    @JvmStatic external fun isAtStart(model: Long): Boolean
+
+    /** The log-probability of each word to come next and to end there. */
+    @JvmStatic external fun score(model: Long, words: Array<ByteArray>): FloatArray
+
     /** The most likely next words, best first, following [paths] beginnings for [steps] pieces each. */
     @JvmStatic external fun predict(model: Long, count: Int, paths: Int, steps: Int): Array<ByteArray>
 }

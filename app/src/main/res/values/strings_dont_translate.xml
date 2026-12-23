@@ -65,6 +65,8 @@
     <string name="language_model__ready" translatable="false">{name} is running on the {processor}</string>
     <string name="language_model__failed" translatable="false">{name} does not run: {error}</string>
     <string name="language_model__statistics" translatable="false">Since the app started: {judged} words judged in {judge_ms} ms each, {late} answers too late, {corrected} words corrected, {predicted} predictions in {predict_ms} ms each</string>
+    <string name="live_reading__enabled" translatable="false">Reconsider the word at every press</string>
+    <string name="live_reading__enabled_summary" translatable="false">Keeps every press as it was and always shows the likeliest word for all of them together, so letters may change while you type. A word is settled when you begin the next one.</string>
     <string name="decision_log__title" translatable="false">Decision log</string>
     <string name="decision_log__entry_summary" translatable="false">See how the last words came about</string>
     <string name="decision_log__keep" translatable="false">Keep a log</string>

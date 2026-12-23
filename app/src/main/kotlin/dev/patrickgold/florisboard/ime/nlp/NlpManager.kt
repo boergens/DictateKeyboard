@@ -41,8 +41,13 @@ import dev.patrickgold.florisboard.ime.nlp.latin.KeyProximityInfo
 import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
 import dev.patrickgold.florisboard.ime.nlp.llm.DecisionLog
 import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelAssistant
+import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelClient
+import dev.patrickgold.florisboard.ime.nlp.llm.LoggedChoice
 import dev.patrickgold.florisboard.ime.nlp.llm.LoggedKeyboard
 import dev.patrickgold.florisboard.ime.nlp.llm.LoggedTap
+import dev.patrickgold.florisboard.ime.nlp.llm.LoggedWord
+import dev.patrickgold.florisboard.ime.nlp.reading.LiveReader
+import dev.patrickgold.florisboard.ime.nlp.reading.ReadingAssistant
 import dev.patrickgold.florisboard.ime.nlp.math.Calculator
 import dev.patrickgold.florisboard.ime.nlp.math.MathSuggestionCandidate
 import dev.patrickgold.florisboard.ime.text.key.KeyVariation
@@ -60,12 +65,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.florisboard.lib.kotlin.guardedByLock
 import org.florisboard.lib.kotlin.collectLatestIn
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.properties.Delegates
 
 private const val BLANK_STR_PATTERN = "^\\s*$"
+
+/** So many of the words the reader has in mind are offered. */
+private const val READER_OFFERS = 6
 
 // Frequency stored for a word learned from the suggestion strip (issue #241) — the maximum, matching what
 // the user dictionary settings screen assigns to a hand-added word.
@@ -366,14 +375,23 @@ class NlpManager(context: Context) {
         val word = content.composingText.toString()
         suggestJob?.cancel()
         val assisted = languageModelMayHelp()
+        val isRead = assisted && reading.isOn && (word.isEmpty() || reading.reader.typed != null)
+        if (isRead) scope.launch(Dispatchers.Main) { reading.arrive(editorInstance.activeContent) }
         // Before anything is computed, so that a space right behind this letter knows there is a question.
-        val case = languageModel.expect(word, assisted)
+        val case = languageModel.expect(word, assisted && !isRead)
         suggestJob = scope.launch {
             val latin = getSuggestionProvider(subtype) as? LatinLanguageProvider
             if (case != null && latin != null) {
                 launch { languageModel.prepare(case, content, latin.candidatePoolFor(word, subtype), latin) }
             }
             val computed = computeSuggestions(subtype, content)
+            if (isRead) {
+                baseline = WordCandidates(word, computed)
+                val isOffered = withContext(Dispatchers.Main) {
+                    (reading.isOn && reading.reader.offers(1).isNotEmpty()).also { if (it) publishOffers() }
+                }
+                if (isOffered) return@launch
+            }
             engineChoice = word to computed.firstOrNull { it.isEligibleForAutoCommit }?.text?.toString()
             val candidates = if (assisted && latin != null) languageModel.withForecast(content, computed, latin) else computed
             internalSuggestionsGuard.withLock {
@@ -381,7 +399,7 @@ class NlpManager(context: Context) {
                     internalSuggestions = reqTime to WordCandidates(word, candidates)
                 }
             }
-            if (!assisted || latin == null) return@launch
+            if (!assisted || isRead || latin == null) return@launch
             // The engine's answer stands in the strip. What follows takes its time, and is dropped by the
             // next keystroke like everything else in this job.
             val better = when {
@@ -414,6 +432,63 @@ class NlpManager(context: Context) {
         val taps = LoggedTap.of(word, TouchTrace.pointsFor(word), layout, TouchTrace.contactsFor(word))
         val engine = engineChoice.takeIf { it.first == word }?.let { it.second ?: word }
         DecisionLog.add(appContext, languageModel.entry(word, result, before, taps, engine, position).copy(keyboard = LoggedKeyboard.of(layout)))
+    }
+
+    /** Reads the words of the languages of the keyboard out of the presses while they are typed. */
+    val reading = ReadingAssistant(context).apply { reader.onChange = { publishOffers() } }
+
+    init {
+        scope.launch {
+            LanguageModelClient.state.collect { if (it is LanguageModelClient.State.Ready) prepareReading() }
+        }
+        subtypeManager.activeSubtypeFlow.collectLatestIn(scope) { prepareReading() }
+    }
+
+    /** New words may have come up since the last time. */
+    fun prepareReading() {
+        scope.launch {
+            val latin = getSuggestionProvider(subtypeManager.activeSubtype) as? LatinLanguageProvider ?: return@launch
+            withContext(Dispatchers.Main) { reading.prepare(latin) }
+        }
+    }
+
+    /** Whether words are read out of the presses in this field. */
+    fun mayRead(): Boolean = languageModelMayHelp()
+
+    /** What the engine suggests for a word, or for the next one. Shown behind the reader's offers. */
+    @Volatile
+    private var baseline = WordCandidates(null, emptyList())
+
+    /** Shows what the reader has to offer for the word at the cursor. To be called on the main thread. */
+    private fun publishOffers() {
+        val word = editorInstance.activeContent.composingText
+        val offers = if (reading.isOn && wordSuggestionsWanted()) reading.reader.offers(READER_OFFERS) else emptyList()
+        if (offers.isEmpty()) return
+        val rest = baseline.takeIf { it.word == word }?.candidates.orEmpty()
+            .map { if (it is WordSuggestionCandidate) it.copy(isEligibleForAutoCommit = false) else it }
+            .filter { it.text.toString() !in offers }
+        val candidates = offers.map { WordSuggestionCandidate(text = it, confidence = 0.9) } + rest
+        internalSuggestions = SystemClock.uptimeMillis() to WordCandidates(word, candidates)
+    }
+
+    /** Puts into the [DecisionLog] how a word that was read came out, if the user keeps one. */
+    internal fun logReading(end: LiveReader.Ending) {
+        if (!prefs.suggestion.decisionLog.get()) return
+        val state = keyboardManager.activeState
+        if (state.isIncognitoMode || state.keyVariation == KeyVariation.PASSWORD || editorInstance.activeInfo.isRawInputEditor) return
+        val before = editorInstance.activeContent.textBeforeSelection.removeSuffix(end.shown)
+        val layout = KeyProximityInfo.snapshot()
+        val taps = LoggedTap.of(end.typed, TouchTrace.pointsFor(end.typed), layout, TouchTrace.contactsFor(end.typed))
+        val entry = languageModel.entry(end.typed, end.text, before, taps, engine = null, position = null)
+        DecisionLog.add(
+            appContext,
+            entry.copy(
+                outcome = LoggedWord.Outcome.READ,
+                choices = end.candidates.map { LoggedChoice(it.text, -it.fingers, -it.surprise, isUnknown = it.index < 0) },
+                expected = end.expected,
+                keyboard = LoggedKeyboard.of(layout),
+            ),
+        )
     }
 
     /** The language model that improves on the engine's suggestions while it is loaded. */

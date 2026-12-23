@@ -166,6 +166,14 @@ object TouchTrace {
         return true
     }
 
+    /** Where the finger was for the last character, NaN if that says nothing; null if there is no last character. */
+    @Synchronized
+    fun lastPoint(): FloatArray? {
+        val i = chars.length - 1
+        if (i < 0) return null
+        return if (coordsValid) floatArrayOf(xs[i], ys[i]) else floatArrayOf(EXACT, EXACT)
+    }
+
     /** The [Contact] behind every character of [word], or null when the trace does not describe that word. */
     @Synchronized
     fun contactsFor(word: String): List<Contact?>? =

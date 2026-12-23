@@ -564,6 +564,13 @@ class EditorInstance(context: Context) : AbstractEditorInstance(context) {
      */
     fun commitTextRaw(text: String): Boolean = super.commitText(text)
 
+    /** Puts [text] in the place of the word being typed, which goes on being typed. */
+    fun rewriteWord(text: String): Boolean {
+        autoSpace.setInactive()
+        phantomSpace.setInactive()
+        return rewriteComposingText(text)
+    }
+
     /**
      * Atomically replaces the [deleteBefore] characters right before the cursor with [text] in a single
      * batch edit. Written straight to the InputConnection; the editor resyncs on the following selection

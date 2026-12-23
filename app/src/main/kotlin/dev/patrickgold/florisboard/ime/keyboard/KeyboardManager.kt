@@ -63,6 +63,8 @@ import dev.patrickgold.florisboard.ime.nlp.WordOrigin
 import dev.patrickgold.florisboard.ime.nlp.WordSuggestionCandidate
 import dev.patrickgold.florisboard.ime.nlp.latin.DictFold
 import dev.patrickgold.florisboard.ime.nlp.llm.DecisionLog
+import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelClient
+import dev.patrickgold.florisboard.ime.nlp.reading.LiveReader
 import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
 import dev.patrickgold.florisboard.ime.nlp.latin.WordLearningGate
 import dev.patrickgold.florisboard.ime.nlp.math.MathSuggestionCandidate
@@ -529,6 +531,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
                     updateFieldSuggestions(state)
                 }
             }
+            nlpManager.reading.reader.onImproved = ::onWordImproved
             editorInstance.activeContentFlow.collectIn(scope) { content ->
                 resetSuggestions(content)
                 pendingDevanagariBase.value = DevanagariBase.of(content.textBeforeSelection)
@@ -737,6 +740,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
      * question.
      */
     private fun endOfWord(): SuggestionCandidate? {
+        nlpManager.reading.reader.finish()?.let { return endOfReadWord(it) }
         val word = editorInstance.activeContent.composingText
         val candidate = nlpManager.getAutoCommitCandidate(word)
         nlpManager.logDecision(word, candidate?.text?.toString() ?: word)
@@ -749,6 +753,32 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         }
         TouchTrace.reset() // word boundary (issue #242)
         return candidate
+    }
+
+    /** [endOfWord] for one that was read out of its presses while it was typed: most often it stands there already. */
+    private fun endOfReadWord(end: LiveReader.Ending): SuggestionCandidate? {
+        nlpManager.logReading(end)
+        val candidate = if (end.text == end.shown) null else WordSuggestionCandidate(text = end.text, confidence = 0.9)
+        if (candidate != null) commitCandidate(candidate, byUser = false)
+        if (end.text == end.typed) {
+            lastWordCorrection = null
+            offerFinishedWordForLearning()
+        } else {
+            LanguageModelClient.countCorrection()
+            pendingAutoCorrection = AutoCorrection(inserted = end.text, replaced = end.typed)
+            lastWordCorrection = pendingAutoCorrection
+            lastTypedWord = null
+        }
+        TouchTrace.reset()
+        return candidate
+    }
+
+    /** The word that ended last has been read differently after all, and no key has been pressed since. */
+    private fun onWordImproved(typed: String, before: String, after: String) {
+        DecisionLog.amend(appContext, typed, before, after)
+        pendingAutoCorrection = if (after == typed) null else AutoCorrection(inserted = after, replaced = typed)
+        lastWordCorrection = pendingAutoCorrection
+        lastTypedWord = null
     }
 
     /**
@@ -1122,6 +1152,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         // dictionary word by construction, which is exactly what that reasoning treats as a typo.
         val restored = correction.replaced.trim()
         if (restored.isNotEmpty()) {
+            nlpManager.reading.reader.trust(restored)
             nlpManager.learnFinishedWord(
                 word = restored,
                 origin = WordOrigin.TYPED,
@@ -1182,6 +1213,14 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         // And straight after an auto-correction it puts the typed word back (issue #295), which is the
         // fastest way out of a correction you did not want. A second one then deletes normally.
         if (undoAutoCorrection()) return
+        // In a word that is being read a press is taken back, not the letter it was last taken for.
+        if (unit == OperationUnit.CHARACTERS) {
+            val presses = nlpManager.reading.reader.takeBack()
+            if (presses > 0) {
+                repeat(presses) { TouchTrace.pop() }
+                return
+            }
+        }
         // Keep the tap evidence aligned with the word: a single-character backspace drops the last tap,
         // anything coarser (a whole word) invalidates the trace entirely (issue #242).
         if (unit == OperationUnit.CHARACTERS) {
@@ -2028,6 +2067,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
     override fun onInputKeyUp(data: KeyData) = activeState.batchEdit {
         // Both undos last exactly one keystroke: anything but a plain backspace lets them go, and the
         // expansion and the correction re-arm themselves further down (issues #283, #295).
+        nlpManager.reading.reader.settle()
         if (data.code != KeyCode.DELETE) {
             pendingExpansion = null
             pendingAutoCorrection = null
@@ -2225,7 +2265,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
                             when {
                                 UCharacter.isUAlphabetic(codePoint) -> {
                                     TouchTrace.commit(text)
-                                    editorInstance.commitChar(text)
+                                    if (!nlpManager.reading.press(text, nlpManager.mayRead())) editorInstance.commitChar(text)
                                 }
                                 // A digit does not end the word it is written into. Unicode's word rules
                                 // keep `top1` in one piece (UAX#29 WB9/WB10) and so does the composing
@@ -2251,6 +2291,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
                                 // coordinate means nothing in the letter geometry the decoder reasons
                                 // about (issues #242, #311, #318).
                                 UCharacter.isDigit(codePoint) -> {
+                                    nlpManager.reading.reader.giveBack()
                                     TouchTrace.markPendingExact()
                                     TouchTrace.commit(text)
                                     editorInstance.commitChar(text)
@@ -2270,6 +2311,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
                                         // in the letter geometry the decoder reasons about. The character
                                         // still has to be recorded, because the trace is what proves the
                                         // whole run was typed and not dictated (issues #242, #318).
+                                        nlpManager.reading.reader.giveBack()
                                         TouchTrace.markPendingExact()
                                         TouchTrace.commit(text)
                                         editorInstance.commitChar(text)

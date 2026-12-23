@@ -10,6 +10,7 @@
 #include <jni.h>
 #include <stdlib.h>
 
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -195,6 +196,58 @@ JNI(jfloatArray, choose)(JNIEnv * env, jclass, jlong handle, jobjectArray words,
         values.insert(values.end(), choice.scores.begin(), choice.scores.end());
         jfloatArray out = env->NewFloatArray((jsize) values.size());
         if (out != nullptr) env->SetFloatArrayRegion(out, 0, (jsize) values.size(), values.data());
+        return out;
+    });
+}
+
+// The first piece of every word, one word per line in [words]: as it would follow the text, or with [atStart]
+// where nothing stands in front of it.
+JNI(jintArray, firstPieces)(JNIEnv * env, jclass, jlong handle, jbyteArray words, jboolean atStart) {
+    return guarded<jintArray>(env, nullptr, [&] {
+        const std::string text = fromBytes(env, words);
+        std::vector<std::string> list;
+        for (size_t from = 0; from < text.size();) {
+            const size_t to = std::min(text.find('\n', from), text.size());
+            list.push_back(text.substr(from, to - from));
+            from = to + 1;
+        }
+        const std::vector<int> pieces = model(handle).firstPieces(list, atStart);
+        jintArray out = env->NewIntArray((jsize) pieces.size());
+        if (out != nullptr) env->SetIntArrayRegion(out, 0, (jsize) pieces.size(), pieces.data());
+        return out;
+    });
+}
+
+// How likely each of [pieces] is to come next, as its negative logarithm in eighths, 255 for everything beyond:
+// a dictionary's worth of them has to fit into one message between two processes.
+JNI(jbyteArray, expect)(JNIEnv * env, jclass, jlong handle, jintArray pieces) {
+    return guarded<jbyteArray>(env, nullptr, [&] {
+        std::vector<int> list(env->GetArrayLength(pieces));
+        env->GetIntArrayRegion(pieces, 0, (jsize) list.size(), list.data());
+        const std::vector<float> logs = model(handle).expect(list);
+        std::vector<jbyte> bytes(logs.size());
+        for (size_t i = 0; i < logs.size(); i++) bytes[i] = (jbyte) (int) std::min(255.0f, std::max(0.0f, -8.0f * logs[i] + 0.5f));
+        jbyteArray out = env->NewByteArray((jsize) bytes.size());
+        if (out != nullptr) env->SetByteArrayRegion(out, 0, (jsize) bytes.size(), bytes.data());
+        return out;
+    });
+}
+
+JNI(jboolean, isAtStart)(JNIEnv *, jclass, jlong handle) { return model(handle).atStart(); }
+
+// The log-probability of each word, its end included.
+JNI(jfloatArray, score)(JNIEnv * env, jclass, jlong handle, jobjectArray words) {
+    return guarded<jfloatArray>(env, nullptr, [&] {
+        std::vector<std::string> list;
+        const jsize count = env->GetArrayLength(words);
+        for (jsize i = 0; i < count; i++) {
+            auto word = static_cast<jbyteArray>(env->GetObjectArrayElement(words, i));
+            list.push_back(fromBytes(env, word));
+            env->DeleteLocalRef(word);
+        }
+        const std::vector<float> scores = model(handle).score(list);
+        jfloatArray out = env->NewFloatArray(count);
+        if (out != nullptr) env->SetFloatArrayRegion(out, 0, count, scores.data());
         return out;
     });
 }

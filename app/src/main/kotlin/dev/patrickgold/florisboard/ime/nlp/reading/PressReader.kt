@@ -79,6 +79,19 @@ internal class Expectation(val lexicon: Lexicon, private val logP: FloatArray) {
         return best
     }
 
+    /** The [count] likeliest words in `[lo, hi)`, best first. */
+    fun likeliest(lo: Int, hi: Int, count: Int): IntArray {
+        val best = IntArray(count)
+        var filled = 0
+        for (i in lo until hi) {
+            if (filled == count && logP[i] <= logP[best[filled - 1]]) continue
+            var at = if (filled < count) filled++ else count - 1
+            while (at > 0 && logP[best[at - 1]] < logP[i]) { best[at] = best[at - 1]; at-- }
+            best[at] = i
+        }
+        return best.copyOf(filled)
+    }
+
     companion object {
         const val NEVER = -30f
     }
@@ -92,15 +105,23 @@ internal class Expectation(val lexicon: Lexicon, private val logP: FloatArray) {
  * Works through the presses one by one with a number of [State]s, each a way to read them so far, so another
  * press costs one more step and taking one back none.
  */
-internal class PressReader(private val lexicon: Lexicon, private val costs: Costs = Costs()) {
+internal class PressReader(
+    private val lexicon: Lexicon,
+    private val costs: Costs = Costs(),
+    /** Strings the user is known to mean when they type them, in small letters. */
+    private val trusted: Set<String> = emptySet(),
+) {
     /**
      * The presses so far read as the first [depth] letters of the words `[lo, hi)`, at the price of [cost]. If
      * [owed] is a letter, it comes with the next press: the two were swapped.
      */
     private class State(val lo: Int, val hi: Int, val depth: Int, val cost: Float, val owed: Char, var total: Float = 0f)
 
-    /** A word that may have been meant. The lower its [surprise], the better. */
-    data class Word(val text: String, val surprise: Float, val index: Int)
+    /**
+     * A word that may have been meant. The lower its [surprise], the better; [fingers] is the part of it that
+     * the presses are to blame for, and [index] its place in the lexicon, -1 for what is not in there.
+     */
+    data class Word(val text: String, val surprise: Float, val fingers: Float, val index: Int)
 
     private val presses = ArrayList<Press>()
     private val beams = ArrayList<List<State>>()
@@ -201,13 +222,15 @@ internal class PressReader(private val lexicon: Lexicon, private val costs: Cost
 
     /** How surprising the presses are as they stand, as something no dictionary has. */
     private fun literal(isOver: Boolean): Float {
+        if (typed.lowercase() in trusted) return TRUSTED
         val guess = (if (isOver) costs.unknown else costs.unknownYet) + lexicon.spell(typed.lowercase(), isOver)
         return if (isOver) max(guess, expectation.of(typed) ?: guess) else guess
     }
 
     /** The best reading of the presses as the beginning of a word, or as a whole one: its letters so far. */
     fun shown(): String {
-        val best = beams.last().firstOrNull { it.owed == NONE }
+        // Something has to be seen of a press, even if it was most likely a stray one.
+        val best = beams.last().firstOrNull { it.owed == NONE && it.depth > 0 }
         if (best == null || literal(isOver = false) > best.total) return typed
         return capitalize(beginning(expectation.likeliest(best.lo, best.hi), best.depth))
     }
@@ -233,8 +256,7 @@ internal class PressReader(private val lexicon: Lexicon, private val costs: Cost
         fun end(lo: Int, hi: Int, depth: Int, cost: Float) {
             var i = lo
             while (i < hi && lexicon.plain[i].length == depth) {
-                val total = cost + expectation.of(i)
-                if (total > (found[i] ?: Float.NEGATIVE_INFINITY)) found[i] = total
+                if (cost > (found[i] ?: Float.NEGATIVE_INFINITY)) found[i] = cost
                 i++
             }
         }
@@ -246,12 +268,27 @@ internal class PressReader(private val lexicon: Lexicon, private val costs: Cost
                 end(lo, hi, state.depth + 1, state.cost + if (char == last) costs.missedDouble else costs.missed)
             }
         }
-        val words = found.entries.map { (i, total) -> Word(capitalize(lexicon.written[i]), -total, i) }.sortedBy { it.surprise }
+        val rest = words(found)
         val asTyped = typed
-        val rest = words.distinctBy { it.text }
         if (rest.any { it.text == asTyped }) return rest.take(count)
-        return (rest.take(count) + Word(asTyped, -literal(isOver = true), -1)).sortedBy { it.surprise }
+        return (rest.take(count) + Word(asTyped, -literal(isOver = true), 0f, -1)).sortedBy { it.surprise }
     }
+
+    private fun words(costs: Map<Int, Float>): List<Word> =
+        costs.map { (i, cost) -> Word(capitalize(lexicon.written[i]), -cost - expectation.of(i), -cost, i) }
+            .sortedBy { it.surprise }.distinctBy { it.text }
+
+    /** The words this may become, whole ones and those it is only the beginning of, the likeliest first. */
+    fun likely(count: Int): List<Word> {
+        val found = HashMap<Int, Float>()
+        for (state in beams.last().take(LEADERS)) {
+            if (state.owed != NONE) continue
+            for (i in best(state.lo, state.hi, count)) if (state.cost > (found[i] ?: Float.NEGATIVE_INFINITY)) found[i] = state.cost
+        }
+        return words(found).take(count)
+    }
+
+    private fun best(lo: Int, hi: Int, count: Int): IntArray = expectation.likeliest(lo, hi, count)
 
     private companion object {
         const val NONE = '\u0000'
@@ -259,5 +296,11 @@ internal class PressReader(private val lexicon: Lexicon, private val costs: Cost
         /** Readings this much worse than the best are given up. */
         const val WINDOW = 14f
         const val BEAM = 60
+
+        /** Next to nothing beats a word the user has insisted on, if the keys were hit well enough to say it. */
+        const val TRUSTED = -1f
+
+        /** As many of the best readings are looked at for the words they may become. */
+        const val LEADERS = 8
     }
 }

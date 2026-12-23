@@ -77,9 +77,9 @@ object LanguageModelClient {
                     return
                 }
                 val millis = msg.data.getLong(LanguageModelProtocol.KEY_MILLIS)
-                if (msg.data.containsKey(LanguageModelProtocol.KEY_BEST)) {
+                if (msg.data.containsKey(LanguageModelProtocol.KEY_SCORES)) {
                     _statistics.update { it.copy(judged = it.judged + 1, judgeMillis = it.judgeMillis + millis) }
-                } else if (msg.data.containsKey(LanguageModelProtocol.KEY_WORDS)) {
+                } else if (msg.data.containsKey(LanguageModelProtocol.KEY_WORDS) || msg.data.containsKey(LanguageModelProtocol.KEY_EXPECTED)) {
                     _statistics.update { it.copy(predicted = it.predicted + 1, predictMillis = it.predictMillis + millis) }
                 }
                 answer.complete(msg.data.takeIf { error == null })
@@ -144,6 +144,32 @@ object LanguageModelClient {
             putString(LanguageModelProtocol.KEY_CONTEXT, context)
             putInt(LanguageModelProtocol.KEY_COUNT, count)
         }.await()?.getStringArray(LanguageModelProtocol.KEY_WORDS)?.toList().orEmpty()
+
+    /**
+     * Has the service look up how the words in the files [words] begin, and write to [result] what
+     * [VocabularyFiles.read] reads. True when that is done.
+     */
+    suspend fun vocabulary(words: List<String>, model: String, result: String): Boolean =
+        ask(LanguageModelProtocol.VOCABULARY) {
+            putStringArray(LanguageModelProtocol.KEY_WORDS, words.toTypedArray())
+            putString(LanguageModelProtocol.KEY_MODEL, model)
+            putString(LanguageModelProtocol.KEY_PATH, result)
+        }.await() != null
+
+    /** What comes after [context]: how likely each piece of the vocabulary is, and whether it is the beginning. */
+    class Expected(val pieces: ByteArray, val atStart: Boolean)
+
+    suspend fun expect(context: String): Expected? =
+        ask(LanguageModelProtocol.EXPECT) { putString(LanguageModelProtocol.KEY_CONTEXT, context) }.await()?.let { answer ->
+            answer.getByteArray(LanguageModelProtocol.KEY_EXPECTED)?.let { Expected(it, answer.getBoolean(LanguageModelProtocol.KEY_AT_START)) }
+        }
+
+    /** The log-probability of each of [words] after [context]; null if something newer was asked. */
+    suspend fun score(context: String, words: List<String>): FloatArray? =
+        ask(LanguageModelProtocol.SCORE) {
+            putString(LanguageModelProtocol.KEY_CONTEXT, context)
+            putStringArray(LanguageModelProtocol.KEY_WORDS, words.toTypedArray())
+        }.await()?.getFloatArray(LanguageModelProtocol.KEY_SCORES)
 
     fun countTooLate() = _statistics.update { it.copy(tooLate = it.tooLate + 1) }
 

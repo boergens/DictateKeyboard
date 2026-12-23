@@ -1334,6 +1334,29 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
         return CandidatePool.of(word, points, KeyProximityInfo.snapshot(), languages, own)
     }
 
+    /** All the words of the keyboard's languages as they are written, with how common they are, and the user's own. */
+    internal class AllWords(val dictionary: Map<String, Int>, val own: Set<String>)
+
+    internal suspend fun allWords(subtype: Subtype): AllWords {
+        val subtypes = (listOf(subtype) + subtypeManager.subtypes).distinctBy { dictLangFor(it) }
+        val dictionary = HashMap<String, Int>()
+        val own = HashSet<String>()
+        for (other in subtypes) {
+            val index = lowerIndexFor(other)
+            for ((key, freq) in index.freq) {
+                val word = index.canonical[key] ?: key
+                if (freq > (dictionary[word] ?: -1)) dictionary[word] = freq
+            }
+            userVocabularyFor(other)?.words?.forEach { (_, stored) -> own += stored }
+            learnedSnapshotFor(other)
+                ?.entriesStartingWith("", WordLearningGate.scoreFloorFor(WordLearningGate.SIGHTINGS_FOR_SUGGESTIONS), Int.MAX_VALUE)
+                ?.forEach { (word, _) -> own += word }
+        }
+        // An address or a phrase behind a shortcut is no word to be read out of presses.
+        own.removeAll { word -> word.any { !it.isLetter() && it != '\'' && it != '’' } }
+        return AllWords(dictionary, own)
+    }
+
     /** The learned-word snapshot for [subtype], or null when learning is off / there is no dictionary. */
     private suspend fun learnedSnapshotFor(subtype: Subtype): LearnedSnapshot? =
         dictLangFor(subtype)

@@ -208,6 +208,26 @@ class PressReaderEvalTest {
                     for (typist in typists) { short = true; run("  %-8s".format(typist.name), c, typist, useExact, seeds = 2) }
                 }
             }
+            "speed" -> {
+                val times = HashMap<String, MutableList<Double>>()
+                fun <T> time(what: String, work: () -> T): T { val t = System.nanoTime(); return work().also { times.getOrPut(what) { ArrayList() } += (System.nanoTime() - t) / 1e6 } }
+                val reader = PressReader(lexicon)
+                for (round in 0 until 3) { times.clear(); for (number in sentences.indices step 2) {
+                    val truths = sentences[number][1].split(' ')
+                    truths.forEachIndexed words@{ n, truth ->
+                        val clean = CandidatePool.plain(truth)
+                        if (clean.isEmpty() || clean.any { it !in EvalKeyboard.centres }) return@words
+                        val expected = time("expectation") { expectation(truths.take(n).joinToString(" "), 0.8f, false).also { it.of(0, 1) } }
+                        reader.begin(expected, EvalKeyboard.layout)
+                        type(clean, typists[2], java.util.Random(number * 100L + n)).presses.forEachIndexed { p, press ->
+                            time("press ${minOf(p + 1, 4)}") { reader.add(press); reader.shown() }
+                            time("candidates") { reader.finished(8); reader.likely(8) }
+                            time("read again") { expected.learn(5, -3f); reader.reread(); reader.shown() }
+                        }
+                    }
+                } }
+                for ((what, all) in times.toSortedMap()) { all.sort(); report.appendLine("%-12s median %6.3f ms, 95%% %6.3f ms, worst %6.3f ms (%d)".format(what, all[all.size / 2], all[all.size * 95 / 100], all.last(), all.size)) }
+            }
             else -> for (typist in typists) run(typist.toString(), Costs(), typist, useExact, examples = if (typist.name == "usual") 45 else 0, collect = !useExact, byGroup = true)
         }
         report.appendLine("${(System.nanoTime() - started) / 1_000_000_000} s, exact scores: $useExact")

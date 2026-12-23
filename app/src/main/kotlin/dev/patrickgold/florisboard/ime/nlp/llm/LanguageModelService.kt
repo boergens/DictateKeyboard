@@ -41,6 +41,9 @@ class LanguageModelService : Service() {
                     when (msg.what) {
                         LanguageModelProtocol.LOAD -> load(msg.data)
                         LanguageModelProtocol.JUDGE -> if (!hasMessages(LanguageModelProtocol.JUDGE)) judge(msg.data, reply)
+                        LanguageModelProtocol.VOCABULARY -> vocabulary(msg.data)
+                        LanguageModelProtocol.EXPECT -> if (!hasMessages(LanguageModelProtocol.EXPECT)) expect(msg.data, reply)
+                        LanguageModelProtocol.SCORE -> if (!hasMessages(LanguageModelProtocol.SCORE)) score(msg.data, reply)
                         LanguageModelProtocol.PREDICT ->
                             if (!hasMessages(LanguageModelProtocol.PREDICT) && !hasMessages(LanguageModelProtocol.JUDGE)) {
                                 predict(msg.data, reply)
@@ -98,6 +101,46 @@ class LanguageModelService : Service() {
         reply.putFloatArray(LanguageModelProtocol.KEY_SCORES, choice.copyOfRange(4, choice.size))
     }
 
+    /** The first pieces of the words of the vocabulary, each once: what [expect] answers about, in this order. */
+    private var pieces = IntArray(0)
+
+    /**
+     * Finds out how every word of a vocabulary begins ([VocabularyFiles]). Takes seconds for the dictionaries of
+     * three languages, so that is done once for each model and dictionary, and kept.
+     */
+    private fun vocabulary(data: Bundle) {
+        val lists = data.getStringArray(LanguageModelProtocol.KEY_WORDS)!!.map { path ->
+            val words = File(path).readBytes()
+            VocabularyFiles.cached(File("$path.${data.getString(LanguageModelProtocol.KEY_MODEL)}")) {
+                val capitals = words.decodeToString().lineSequence()
+                    .joinToString("\n") { word -> word.replaceFirstChar { it.uppercaseChar() } }.toByteArray()
+                arrayOf(
+                    LanguageModelNative.firstPieces(model, words, false),
+                    LanguageModelNative.firstPieces(model, capitals, false),
+                    LanguageModelNative.firstPieces(model, capitals, true),
+                )
+            }
+        }
+        val places = HashMap<Int, Int>()
+        val maps = Array(VocabularyFiles.VARIANTS) { variant ->
+            lists.flatMap { it[variant].asIterable() }.map { places.getOrPut(it) { places.size } }.toIntArray()
+        }
+        pieces = IntArray(places.size).also { for ((piece, place) in places) it[place] = piece }
+        VocabularyFiles.write(File(data.getString(LanguageModelProtocol.KEY_PATH)!!), maps)
+    }
+
+    private fun expect(data: Bundle, reply: Bundle) {
+        LanguageModelNative.setContext(model, data.getString(LanguageModelProtocol.KEY_CONTEXT).orEmpty().toByteArray())
+        reply.putBoolean(LanguageModelProtocol.KEY_AT_START, LanguageModelNative.isAtStart(model))
+        reply.putByteArray(LanguageModelProtocol.KEY_EXPECTED, LanguageModelNative.expect(model, pieces))
+    }
+
+    private fun score(data: Bundle, reply: Bundle) {
+        val words = data.getStringArray(LanguageModelProtocol.KEY_WORDS) ?: return
+        LanguageModelNative.setContext(model, data.getString(LanguageModelProtocol.KEY_CONTEXT).orEmpty().toByteArray())
+        reply.putFloatArray(LanguageModelProtocol.KEY_SCORES, LanguageModelNative.score(model, Array(words.size) { words[it].toByteArray() }))
+    }
+
     private fun predict(data: Bundle, reply: Bundle) {
         LanguageModelNative.setContext(model, data.getString(LanguageModelProtocol.KEY_CONTEXT).orEmpty().toByteArray())
         val words = LanguageModelNative.predict(model, data.getInt(LanguageModelProtocol.KEY_COUNT), PATHS, STEPS)
@@ -120,10 +163,18 @@ internal object LanguageModelProtocol {
     const val LOAD = 1
     const val JUDGE = 2
     const val PREDICT = 3
+    const val VOCABULARY = 4
+    const val EXPECT = 5
+    const val SCORE = 6
 
     const val KEY_PATH = "path"
     const val KEY_PROCESSOR = "processor"
     const val KEY_HINT = "hint"
+
+    /** The name of the model, for files that only fit one. */
+    const val KEY_MODEL = "model"
+    const val KEY_AT_START = "atStart"
+    const val KEY_EXPECTED = "expected"
 
     const val KEY_CONTEXT = "context"
     const val KEY_WORDS = "words"

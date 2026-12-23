@@ -102,9 +102,15 @@ data class LoggedKeyboard(val keys: List<Key>) {
 
 /** A word that was up for choice. [score] is what decided, null if it was out of the race without a closer look. */
 @Serializable
-data class LoggedChoice(val word: String, val fingers: Float, val score: Float? = null) {
+data class LoggedChoice(val word: String, val fingers: Float, val score: Float? = null, val isUnknown: Boolean = false) {
     val sentence: Float? get() = score?.minus(fingers)
 }
+
+/** So little, in the units of the scores, lies between two words that may both have been meant. */
+private const val CLOSE = 3f
+
+/** More words than that say nothing more about how one came about. */
+private const val SHOWN = 10
 
 /** No finger misses a key by more, in widths of a key. */
 private const val SLIP = 1.8f
@@ -147,9 +153,17 @@ data class LoggedWord(
         ENGINE,
         /** The user tapped it in the strip. */
         PICKED,
+        /** It was read out of all its presses while it was typed. */
+        READ,
     }
 
-    val isInDoubt: Boolean get() = outcome != Outcome.NO_DOUBT && !(outcome == Outcome.ENGINE && typed == result)
+    val isInDoubt: Boolean get() = when (outcome) {
+        Outcome.NO_DOUBT -> false
+        Outcome.ENGINE -> typed != result
+        // Every word is read. In doubt are those that came out differently, or nearly did.
+        Outcome.READ -> typed != result || undone || choices.sortedByDescending { it.score }.let { it.size > 1 && it[0].score!! - it[1].score!! < CLOSE }
+        else -> true
+    }
 
     /** The keys that [result] says were meant, by the place in the word of the press that missed them. */
     fun meantKeys(): Map<Int, LoggedKeyboard.Key> {
@@ -179,6 +193,7 @@ data class LoggedWord(
                 Outcome.NO_DOUBT -> "Nothing to decide: its keys mean this word only, or nothing known is similar."
                 Outcome.TOO_LATE -> "The model did not answer in time, so the keyboard's own engine decided."
                 Outcome.ENGINE -> if (typed == result) "The keyboard's own engine left it." else "The keyboard's own engine changed it."
+                Outcome.READ -> if (typed == result) "Read as typed." else "Read out of all presses together."
                 Outcome.PICKED -> if (position != null) "You took it from the bar, number $position." else "You took it from the bar."
             },
         )
@@ -199,10 +214,10 @@ data class LoggedWord(
         val judged = choices.filter { it.score != null }.sortedByDescending { it.score }
         if (judged.isNotEmpty()) {
             appendLine("Scores, higher is better (fingers + sentence):")
-            for (choice in judged) {
+            for (choice in judged.take(SHOWN)) {
                 appendLine("  ${choice.word}: ${choice.score.tidy()} = ${choice.fingers.tidy()} + ${choice.sentence.tidy()}" + when {
                     choice.word != typed -> ""
-                    choice.fingers < 0f -> "  ← as typed, but in no dictionary"
+                    choice.isUnknown || choice.fingers < 0f && outcome != Outcome.READ -> "  ← as typed, but in no dictionary"
                     else -> "  ← as typed"
                 })
             }
@@ -296,6 +311,16 @@ object DecisionLog {
         _words.update { undone(it, typed, result) }
         // With the log switched off there is nothing to mark, and what was kept earlier has to stay.
         if (_words.value !== before) save(context)
+    }
+
+    /** The last word, [typed] on the keys, has become [after] instead of [before] once the model had looked again. */
+    fun amend(context: Context, typed: String, before: String, after: String) {
+        val old = _words.value
+        _words.update { words ->
+            val at = words.take(2).indexOfFirst { it.typed == typed && it.result == before && !it.undone }
+            if (at < 0) words else words.toMutableList().apply { this[at] = this[at].copy(result = after) }
+        }
+        if (_words.value !== old) save(context)
     }
 
     internal fun undone(words: List<LoggedWord>, typed: String, result: String): List<LoggedWord> {

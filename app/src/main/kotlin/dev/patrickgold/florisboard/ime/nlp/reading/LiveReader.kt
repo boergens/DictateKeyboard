@@ -1,0 +1,348 @@
+package dev.patrickgold.florisboard.ime.nlp.reading
+
+import dev.patrickgold.florisboard.ime.nlp.latin.KeyProximityInfo
+import dev.patrickgold.florisboard.ime.nlp.llm.VocabularyFiles
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Keeps all the presses of the word that is being typed and has the text always show the word of least surprise
+ * ([PressReader]). Every press can change what the ones before it are taken for, and so can the model, which
+ * looks at the leading candidates again and again while the word is being typed. When the word ends it stays
+ * open to a better answer until the next key is pressed; from then on it is settled.
+ *
+ * Everything is to be called on the thread of [scope], and all of that happens at once: nothing here ever waits
+ * for the model.
+ */
+internal class LiveReader(
+    private val editor: Editor,
+    private val model: Model,
+    private val scope: CoroutineScope,
+    private val background: CoroutineDispatcher,
+    private val costs: Costs = Costs(),
+) {
+    /** The text field, as far as the word at the cursor goes. */
+    interface Editor {
+        /** The word that is being typed, up to the cursor; empty between words. */
+        val word: String
+
+        /** Writes the first letter of a word, or another one behind those that are there. */
+        fun append(letter: String)
+
+        /** Puts [text] in the place of [word], which goes on being typed. */
+        fun rewrite(text: String)
+
+        /** Puts [better] in the place of [word], which stands before the cursor with whatever ended it. False if it does not. */
+        fun replaceFinished(word: String, better: String): Boolean
+    }
+
+    /** What the language model has to say. Null when it has nothing to say. */
+    interface Model {
+        class Expected(val pieces: ByteArray, val atStart: Boolean)
+
+        suspend fun expect(context: String): Expected?
+        suspend fun score(context: String, words: List<String>): FloatArray?
+    }
+
+    /** Tells whoever shows suggestions that there are other ones. */
+    var onChange: () -> Unit = {}
+
+    /** The words there are. None can be read without. */
+    var vocabulary: Vocabulary? = null
+        set(value) {
+            field = value
+            place = null
+            session = null
+            finished = null
+            unprepared = null
+        }
+
+    /** A place in the text where a word stands or will stand, and what the model has said about it. */
+    private inner class Place(val context: String) {
+        val beginsSentence = context.trimEnd().let { it.isEmpty() || it.last() in SENTENCE_ENDS }
+        var expected: Model.Expected? = null
+        var isAsked = false
+        private val expectations = arrayOfNulls<Expectation>(2)
+
+        /** What the model gave whole words, as they were written in the question. */
+        val scores = HashMap<String, Float>()
+
+        fun isCapital(typedCapital: Boolean) = typedCapital || beginsSentence
+
+        fun variant(isCapital: Boolean) = when {
+            !isCapital -> VocabularyFiles.AFTER_SPACE
+            expected?.atStart == true -> VocabularyFiles.CAPITAL_AT_START
+            else -> VocabularyFiles.CAPITAL_AFTER_SPACE
+        }
+
+        /** How [word] is put to the model: at the beginning of a sentence as if it had its capital, which not everybody types. */
+        fun asked(word: String, isCapital: Boolean) = if (isCapital) word.replaceFirstChar { it.uppercaseChar() } else word
+
+        fun expectation(isCapital: Boolean): Expectation? = expectations[if (isCapital) 1 else 0] ?: expected?.let { answer ->
+            vocabulary?.expectation(answer.pieces, variant(isCapital), costs.trust)?.also { expectation ->
+                expectations[if (isCapital) 1 else 0] = expectation
+                for ((word, score) in scores) learn(expectation, word, score, isCapital)
+            }
+        }
+
+        fun learn(words: List<String>, values: FloatArray) {
+            words.forEachIndexed { i, word ->
+                scores[word] = values[i]
+                for (k in 0..1) expectations[k]?.let { learn(it, word, values[i], isCapital = k == 1) }
+            }
+        }
+
+        private fun learn(expectation: Expectation, asked: String, score: Float, isCapital: Boolean) {
+            val lexicon = expectation.lexicon
+            val value = (costs.trust * score)
+            val words = lexicon.find(asked) { word -> asked(word, isCapital) == asked }
+            for (i in words) expectation.learn(i, value)
+            if (words.isEmpty()) expectation.learn(asked, value)
+        }
+    }
+
+    /** A word on its way: [shown] is what stands in the text for the presses in [reader]. */
+    private class Session(val place: Place, val reader: PressReader, val isCapital: Boolean) {
+        var shown = ""
+
+        /** So many presses have been taken back, and the next ones are made with more care. */
+        var takenBack = 0
+    }
+
+    /** A word that has ended as [text] and is not settled yet. */
+    private class Finished(val session: Session, var text: String)
+
+    private var place: Place? = null
+    private var session: Session? = null
+    private var finished: Finished? = null
+    private var unprepared: Expectation? = null
+    private var isAsking = false
+
+    /** What the keys said, letter by letter, of the word that is standing at the cursor; null if it is not read here. */
+    val typed: String? get() = current()?.reader?.typed
+
+    private fun current(): Session? = session?.takeIf { it.shown == editor.word }
+
+    // --- Between words ---------------------------------------------------------------------------------
+
+    /** The cursor stands behind [context], and a word may begin there. */
+    fun arrive(context: String) {
+        // Nothing new, unless the model was not there yet when it was asked.
+        if (vocabulary == null || place?.let { it.context == context && (it.isAsked || it.expected != null) } == true) return
+        val here = Place(context)
+        place = here
+        here.isAsked = true
+        scope.launch {
+            val answer = try { model.expect(context) } finally { here.isAsked = false } ?: return@launch
+            here.expected = answer
+            // Worked out while nobody waits; what is not needed after all costs nobody anything.
+            val isCapital = session?.takeIf { it.place === here }?.isCapital ?: here.beginsSentence
+            withContext(background) { here.expectation(isCapital) }
+            if (place !== here && session?.place !== here) return@launch
+            session?.takeIf { it.place === here }?.let { word ->
+                here.expectation(word.isCapital)?.let(word.reader::expect)
+                show(word)
+            }
+            onChange()
+            askNext()
+        }
+    }
+
+    // --- While a word is typed --------------------------------------------------------------------------
+
+    /**
+     * The key of [char] has been pressed at ([x], [y]), NaN if that says nothing. [context] is the text in front
+     * of the word if a new one may begin here, null if not. False if this is not a word to be read, and the letter
+     * is to be written as it is.
+     */
+    fun press(char: Char, x: Float, y: Float, layout: KeyProximityInfo.Layout, context: String?): Boolean {
+        settle()
+        val words = vocabulary ?: return false
+        val before = current()
+        if (before == null) {
+            session = null
+            if (context == null || editor.word.isNotEmpty()) return false
+            arrive(context)
+            val here = place ?: return false
+            val isCapital = here.isCapital(char.isUpperCase())
+            val expectation = here.expectation(isCapital) ?: unprepared ?: words.expectation().also { unprepared = it }
+            val next = Session(here, PressReader(words.lexicon, costs, trusted).apply { begin(expectation, layout) }, isCapital)
+            session = next
+            next.reader.add(Press(char, x, y))
+            editor.append(char.toString())
+            next.shown = char.toString()
+            show(next)
+        } else {
+            if (char.isUpperCase()) {
+                // A capital inside a word was put there on purpose, and so was the rest.
+                editor.rewrite(before.reader.typed + char)
+                session = null
+                return true
+            }
+            val isCareful = before.takenBack > 0
+            if (isCareful) before.takenBack--
+            before.reader.add(Press(char, x, y, isSure = isCareful))
+            val shown = before.reader.shown()
+            if (shown == before.shown + char) editor.append(char.toString()) else editor.rewrite(shown)
+            before.shown = shown
+        }
+        onChange()
+        askNext()
+        return true
+    }
+
+    /** Takes the last press back, or more; returns how many. 0 if there is none here, and the text is to be deleted as it is. */
+    fun takeBack(): Int {
+        settle()
+        val word = current() ?: return 0
+        val length = word.reader.length
+        val before = word.shown
+        // A press may not have been taken for a letter at all. Something has to go, or it would look as if nothing happened.
+        do {
+            word.reader.removeLast()
+            word.takenBack++
+            word.shown = if (word.reader.length == 0) "" else word.reader.shown()
+        } while (word.shown == before && word.reader.length > 0)
+        editor.rewrite(word.shown)
+        if (word.reader.length == 0) session = null
+        onChange()
+        askNext()
+        return length - word.reader.length
+    }
+
+    private fun show(word: Session) {
+        if (word !== current()) return
+        val shown = word.reader.shown()
+        if (shown == word.shown) return
+        editor.rewrite(shown)
+        word.shown = shown
+    }
+
+    /** The user has taken a correction of [word] back: it is what they mean when the keys say so. */
+    fun trust(word: String) { trusted += word.lowercase() }
+
+    private val trusted = HashSet<String>()
+
+    /** The word is not to be read any further: it has been replaced, or goes on with something that is no letter. */
+    fun letGo() {
+        session = null
+        settle()
+    }
+
+    /** For a digit or another character that belongs to the word: this is no word but a name or an address, so it gets its own letters back. */
+    fun giveBack() {
+        current()?.let { if (it.shown != it.reader.typed) editor.rewrite(it.reader.typed) }
+        letGo()
+    }
+
+    // --- When it ends -----------------------------------------------------------------------------------
+
+    /** How a word came out: [text] has to stand there now, [shown] stands there, and [typed] is what the keys said. */
+    class Ending(
+        val text: String, val shown: String, val typed: String, val candidates: List<PressReader.Word>,
+        /** The words that were expected here before the first press. */
+        val expected: List<String>,
+    )
+
+    /** The word at the cursor ends here; null if it is not read here. */
+    fun finish(): Ending? {
+        settle()
+        val word = current() ?: return null
+        val candidates = word.reader.finished(CHOICES)
+        val expected = word.place.expectation(word.isCapital)?.let { all ->
+            all.likeliest(0, all.lexicon.size, EXPECTED).map { word.place.asked(all.lexicon.written[it], word.isCapital) }
+        }
+        val end = Ending(candidates.first().text, word.shown, word.reader.typed, candidates, expected.orEmpty())
+        session = null
+        finished = Finished(word, end.text)
+        // Now, before the next word is asked about: going back in the text would cost the model a lot.
+        if (!isAsking) ask(word.place, unknown(word.place, candidates.take(SURE).map { it.text }, word.isCapital))
+        return end
+    }
+
+    /** Called when the last word has been improved after its end, with what it was and what it is. */
+    var onImproved: (typed: String, before: String, after: String) -> Unit = { _, _, _ -> }
+
+    private fun improve(word: Finished) {
+        val better = word.session.reader.finished(1).first().text
+        if (better == word.text) return
+        if (editor.replaceFinished(word.text, better)) {
+            onImproved(word.session.reader.typed, word.text, better)
+            word.text = better
+        } else {
+            finished = null
+        }
+    }
+
+    /** The next key is pressed: the last word stays as it is. */
+    fun settle() { finished = null }
+
+    // --- What the model is asked -----------------------------------------------------------------------
+
+    /** The leading words the model has not looked at yet. It is kept busy with them for as long as there are any. */
+    private fun askNext() {
+        if (isAsking) return
+        val word = current()
+        if (word != null) {
+            val leading = word.reader.finished(CHOICES).map { it.text } + word.reader.likely(CHOICES).map { it.text }
+            ask(word.place, unknown(word.place, leading, word.isCapital))
+        } else {
+            val here = place ?: return
+            val expectation = here.expectation(here.beginsSentence) ?: return
+            val leading = expectation.likeliest(0, expectation.lexicon.size, CHOICES).map { expectation.lexicon.written[it] }
+            ask(here, unknown(here, leading, here.beginsSentence))
+        }
+    }
+
+    private fun unknown(place: Place, words: List<String>, isCapital: Boolean): List<String> =
+        words.map { place.asked(it, isCapital) }.distinct().filter { it !in place.scores }.take(AT_ONCE)
+
+    private fun ask(place: Place, words: List<String>) {
+        if (words.isEmpty()) return
+        isAsking = true
+        scope.launch {
+            val scores = try { model.score(place.context, words) } finally { isAsking = false }
+            if (scores == null || scores.size != words.size) return@launch
+            place.learn(words, scores)
+            finished?.takeIf { it.session.place === place }?.let { it.session.reader.reread(); improve(it) }
+            session?.takeIf { it.place === place }?.let { it.reader.reread(); show(it) }
+            onChange()
+            askNext()
+        }
+    }
+
+    // --- What to offer ---------------------------------------------------------------------------------
+
+    /** Words to choose from, the likeliest first: for the word being typed, or for the next one. */
+    fun offers(count: Int): List<String> {
+        val word = current()
+        if (word != null) {
+            val words = (word.reader.finished(count) + word.reader.likely(count)).sortedBy { it.surprise }.map { it.text }.distinct()
+            // What the keys said comes first where it is not what stands there, for whoever meant it.
+            return (listOf(word.reader.typed).filter { it != word.shown } + words).distinct().take(count)
+        }
+        if (editor.word.isNotEmpty()) return emptyList()
+        val here = place ?: return emptyList()
+        val expectation = here.expectation(here.beginsSentence) ?: return emptyList()
+        return expectation.likeliest(0, expectation.lexicon.size, count)
+            .map { here.asked(expectation.lexicon.written[it], here.beginsSentence) }.distinct()
+    }
+
+    private companion object {
+        const val SENTENCE_ENDS = ".!?…"
+
+        /** So many words of each kind are kept in view. */
+        const val CHOICES = 8
+
+        /** So many are remembered as what was expected. */
+        const val EXPECTED = 6
+
+        /** The model looks at so many at once. */
+        const val AT_ONCE = 8
+
+        /** The word at the end is one of the first few, or nothing the model says will make it one. */
+        const val SURE = 4
+    }
+}

@@ -249,6 +249,12 @@ fun TypingScreen() = FlorisScreen {
                 summary = stringRes(R.string.language_model__enabled_summary),
                 enabledIf = { prefs.suggestion.enabled isEqualTo true },
             )
+            SwitchPreference(
+                prefs.suggestion.liveReading,
+                title = stringRes(R.string.live_reading__enabled),
+                summary = stringRes(R.string.live_reading__enabled_summary),
+                enabledIf = { prefs.suggestion.enabled isEqualTo true && prefs.suggestion.languageModel isEqualTo true },
+            )
             ListPreference(
                 prefs.suggestion.languageModelChoice,
                 title = stringRes(R.string.language_model__choice),
