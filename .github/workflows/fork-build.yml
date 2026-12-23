@@ -171,7 +171,7 @@ jobs:
           curl -fsSL -o stories260K.gguf https://huggingface.co/ggml-org/models/resolve/499bc8821c6b12b4e53c5bffcb21ec206f212d81/tinyllamas/stories260K.gguf
           echo "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d  stories260K.gguf" | sha256sum -c -
           adb push stories260K.gguf /data/local/tmp/
-          adb shell am instrument -w -e class dev.patrickgold.florisboard.LanguageModelBenchmarkTest,dev.patrickgold.florisboard.LanguageModelTypingTest \
+          adb shell am instrument -w -e class dev.patrickgold.florisboard.LanguageModelBenchmarkTest,dev.patrickgold.florisboard.LanguageModelTypingTest,dev.patrickgold.florisboard.LiveReadingTest \
             io.github.boergens.keyboard.debug.test/androidx.test.runner.AndroidJUnitRunner | tee result-llm.txt
           grep -q '^OK (' result-llm.txt
       - name: Collect the screenshots

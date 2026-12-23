@@ -208,6 +208,89 @@ class PressReaderEvalTest {
                     for (typist in typists) { short = true; run("  %-8s".format(typist.name), c, typist, useExact, seeds = 2) }
                 }
             }
+            "live" -> {
+                // The whole of LiveReader against the clock: letters keep coming while the model is still thinking.
+                val listed = words
+                val starts = arrayOf(0, 2, 3).map { v -> IntArray(words.size) { pieceMap[2 + v * words.size + it] } }.toTypedArray()
+                val vocabulary = Vocabulary(lexicon, listed, starts, emptySet())
+                for ((name, expectMillis, scoreMillis, letterMillis) in listOf(
+                    listOf("no wait for the model", 0, 0, 180), listOf("as on the phone", 80, 170, 180), listOf("fast fingers", 80, 170, 110), listOf("a slow model", 250, 500, 180),
+                )) for (typist in typists) {
+                    val total = Tally()
+                    val missing = java.util.concurrent.atomic.AtomicInteger()
+                    val asked = java.util.concurrent.atomic.AtomicInteger()
+                    IntStream.range(0, sentences.size).parallel().forEach { number ->
+                        val truths = sentences[number][1].split(' ')
+                        val tally = Tally()
+                        kotlinx.coroutines.test.runTest(timeout = kotlin.time.Duration.parse("9m")) {
+                            var text = ""
+                            val editor = object : LiveReader.Editor {
+                                override val word get() = text.takeLastWhile { !it.isWhitespace() }
+                                override fun append(letter: String) { text += letter }
+                                override fun rewrite(text1: String) { text = text.removeSuffix(word) + text1 }
+                                override fun replaceFinished(word: String, better: String): Boolean {
+                                    if (!text.endsWith("$word ")) return false
+                                    text = text.removeSuffix("$word ") + better + " "
+                                    return true
+                                }
+                            }
+                            // What has been written may be wrong, but the model was only asked about what is right.
+                            var context = ""
+                            val model = object : LiveReader.Model {
+                                override suspend fun expect(context: String): LiveReader.Model.Expected? {
+                                    val row = (contexts[context] ?: return null) * (pieceCount + 1)
+                                    kotlinx.coroutines.delay((expectMillis as Int).toLong())
+                                    return LiveReader.Model.Expected(ByteArray(pieceCount) { (-8 * lp[row + 1 + it] + 0.5f).coerceIn(0f, 255f).toInt().toByte() }, lp[row] > 0)
+                                }
+                                override suspend fun score(context: String, words: List<String>): FloatArray? {
+                                    kotlinx.coroutines.delay((scoreMillis as Int).toLong())
+                                    val known = exact[context].orEmpty()
+                                    asked.addAndGet(words.size); missing.addAndGet(words.count { it !in known })
+                                    // For the others what is guessed from their beginning has to do.
+                                    val row = contexts.getValue(context) * (pieceCount + 1)
+                                    val v = (if (lp[row] > 0) 1 else 0) + if (context.isEmpty()) 2 else 0
+                                    return FloatArray(words.size) { k ->
+                                        known[words[k]] ?: lexicon.find(words[k]) { it.equals(words[k], ignoreCase = true) }.firstOrNull()?.let { lp[row + 1 + pieces[v][it]] + shares[v][it] } ?: -20f
+                                    }
+                                }
+                            }
+                            val reader = LiveReader(editor, model, backgroundScope, kotlinx.coroutines.test.StandardTestDispatcher(testScheduler), costs = Costs()).apply { this.vocabulary = vocabulary }
+                            reader.arrive("")
+                            kotlinx.coroutines.delay(1000)
+                            truths.forEachIndexed { n, truth ->
+                                val clean = CandidatePool.plain(truth)
+                                context = truths.take(n).joinToString(" ")
+                                val before = text
+                                if (clean.isNotEmpty() && clean.all { it in EvalKeyboard.centres }) {
+                                    val typed = type(clean, typist, java.util.Random(number * 100_000L + n * 100))
+                                    for ((p, press) in typed.presses.withIndex()) {
+                                        check(reader.press(press.char, press.x, press.y, EvalKeyboard.layout, context.takeIf { p == 0 }))
+                                        kotlinx.coroutines.delay((letterMillis as Int).toLong())
+                                        val meant = clean.take(typed.prefixes[p]); val shownOk = CandidatePool.plain(editor.word) == meant; val typedOk = typed.keys.take(p + 1) == meant
+                                        tally.presses++; if (typedOk) tally.typedRight++; if (shownOk) tally.shownRight++; if (typedOk && !shownOk) tally.shownWorse++
+                                    }
+                                    val end = checkNotNull(reader.finish()) { "\"$text\" is not read" }
+                                    if (end.text != end.shown) editor.rewrite(end.text)
+                                    text += " "
+                                    reader.arrive((truths.take(n + 1)).joinToString(" "))
+                                    // The space bar and the way to the next letter.
+                                    kotlinx.coroutines.delay((letterMillis as Int).toLong() * 3 / 2)
+                                    val result = text.removePrefix(before).trim()
+                                    fun right(word: String) = word == truth || (n == 0 && word.lowercase() == truth.lowercase())
+                                    tally.words++; val wasRight = right(typed.keys); if (!wasRight) tally.wrongTyped++
+                                    if (right(result)) { tally.right++; if (!wasRight) tally.fixed++ } else if (wasRight) { tally.broken++; if (result.equals(truth, ignoreCase = true)) tally.capital++ }
+                                    if (result != end.text) tally.changes++
+                                }
+                                text = "$before$truth "
+                                reader.settle()
+                                if (n + 1 < truths.size) reader.arrive(truths.take(n + 1).joinToString(" "))
+                            }
+                        }
+                        synchronized(total) { total += tally }
+                    }
+                    report.appendLine("%-22s %-8s".format(name, typist.name) + total.short() + "  (changes: improved after the space; ${missing.get() * 100 / asked.get().coerceAtLeast(1)}% of what was asked not known here)")
+                }
+            }
             "speed" -> {
                 val times = HashMap<String, MutableList<Double>>()
                 fun <T> time(what: String, work: () -> T): T { val t = System.nanoTime(); return work().also { times.getOrPut(what) { ArrayList() } += (System.nanoTime() - t) / 1e6 } }

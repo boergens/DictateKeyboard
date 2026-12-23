@@ -258,7 +258,7 @@ internal class LiveReader(
         session = null
         finished = Finished(word, end.text)
         // Now, before the next word is asked about: going back in the text would cost the model a lot.
-        if (!isAsking) ask(word.place, unknown(word.place, candidates.take(SURE).map { it.text }, word.isCapital))
+        if (!isAsking) ask(word.place, unknown(word.place, inReach(candidates.take(SURE)), word.isCapital))
         return end
     }
 
@@ -281,23 +281,31 @@ internal class LiveReader(
 
     // --- What the model is asked -----------------------------------------------------------------------
 
-    /** The leading words the model has not looked at yet. It is kept busy with them for as long as there are any. */
+    /**
+     * The leading words the model has not looked at yet. It is kept busy with them for as long as there are any
+     * that may still win: whatever it thinks little of makes room for the next one, and that way it would go
+     * through the whole dictionary.
+     */
     private fun askNext() {
         if (isAsking) return
         val word = current()
         if (word != null) {
-            val leading = word.reader.finished(CHOICES).map { it.text } + word.reader.likely(CHOICES).map { it.text }
-            ask(word.place, unknown(word.place, leading, word.isCapital))
+            ask(word.place, unknown(word.place, inReach(word.reader.finished(CHOICES)) + inReach(word.reader.likely(CHOICES)), word.isCapital))
         } else {
             val here = place ?: return
             val expectation = here.expectation(here.beginsSentence) ?: return
-            val leading = expectation.likeliest(0, expectation.lexicon.size, CHOICES).map { expectation.lexicon.written[it] }
+            val best = expectation.likeliest(0, expectation.lexicon.size, CHOICES)
+            val leading = best.filter { expectation.of(it) > expectation.of(best[0]) - REACH }.map { expectation.lexicon.written[it] }
             ask(here, unknown(here, leading, here.beginsSentence))
         }
     }
 
+    private fun inReach(words: List<PressReader.Word>): List<String> =
+        words.takeWhile { it.surprise < words[0].surprise + REACH }.map { it.text }
+
     private fun unknown(place: Place, words: List<String>, isCapital: Boolean): List<String> =
-        words.map { place.asked(it, isCapital) }.distinct().filter { it !in place.scores }.take(AT_ONCE)
+        words.map { place.asked(it, isCapital) }.distinct().filter { it !in place.scores }
+            .take(minOf(AT_ONCE, MOST - place.scores.size).coerceAtLeast(0))
 
     private fun ask(place: Place, words: List<String>) {
         if (words.isEmpty()) return
@@ -339,8 +347,14 @@ internal class LiveReader(
         /** So many are remembered as what was expected. */
         const val EXPECTED = 6
 
+        /** The model may be off by so much when it goes by how a word begins. A word further behind stays there. */
+        const val REACH = 6f
+
         /** The model looks at so many at once. */
         const val AT_ONCE = 8
+
+        /** And at so many in one place altogether. */
+        const val MOST = 72
 
         /** The word at the end is one of the first few, or nothing the model says will make it one. */
         const val SURE = 4
