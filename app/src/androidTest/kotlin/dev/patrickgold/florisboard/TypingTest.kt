@@ -31,20 +31,23 @@ abstract class TypingTest {
     protected lateinit var activity: TypingTestActivity
     protected var screen = INNER_SCREEN
     protected var origin = Offset.Zero
+    protected var startsOn = INNER_SCREEN
+    protected open val asksForPassword = false
 
     protected val controller get() = checkNotNull(FlorisImeService.windowControllerOrNull()) { "The keyboard is not running" }
     protected val keyboard get() = keyboardManager.activeEvaluator.value.keyboard as TextKeyboard
 
     @Before
     fun openKeyboard() {
-        showOn(INNER_SCREEN)
+        showOn(startsOn)
         val ime = "${context.packageName}/dev.patrickgold.florisboard.FlorisImeService"
         // An emulator has a physical keyboard, and beside one Android keeps every other out of sight.
         shell("settings put secure show_ime_with_hard_keyboard 1")
         shell("ime enable $ime")
         shell("ime set $ime")
         activity = instrumentation.startActivitySync(
-            Intent(context, TypingTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(context, TypingTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(TypingTestActivity.ASKS_FOR_PASSWORD, asksForPassword),
         ) as TypingTestActivity
         waitFor("the keyboard to show") {
             FlorisImeService.windowControllerOrNull() != null && keysAreLaidOut()
@@ -166,10 +169,14 @@ abstract class TypingTest {
         android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
             .use { it.readBytes().decodeToString().trim() }
 
-    protected fun waitFor(what: String, condition: () -> Boolean) {
+    protected fun waitFor(what: String, condition: () -> Boolean) = waitFor({ what }, condition)
+
+    /** [describe] is asked when it is over, for what only shows then. */
+    protected fun waitFor(describe: () -> String, condition: () -> Boolean) {
         val deadline = SystemClock.uptimeMillis() + 20_000
         while (!runCatching(condition).getOrDefault(false)) {
             if (SystemClock.uptimeMillis() > deadline) {
+                val what = describe()
                 screenshot("failed-" + what.filter { it.isLetterOrDigit() || it == ' ' }.take(40).trim().replace(' ', '-'))
                 throw AssertionError("Waited in vain for $what")
             }

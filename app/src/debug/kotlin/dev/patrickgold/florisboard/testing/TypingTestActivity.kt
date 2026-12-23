@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.widget.EditText
 
 /** An empty page with one multi-line text field, so device tests have something to type into. */
@@ -18,11 +19,22 @@ class TypingTestActivity : Activity() {
             gravity = Gravity.TOP
             // No capital at the start: the tests compare what was typed letter by letter.
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            if (intent.getBooleanExtra(ASKS_FOR_PASSWORD, false)) {
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                setAutofillHints(View.AUTOFILL_HINT_PASSWORD)
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+            } else {
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            }
             setPadding(48, 200, 48, 48)
             setBackgroundColor(Color.WHITE)
             setTextColor(Color.BLACK)
         }
         setContentView(field)
         field.requestFocus()
+    }
+
+    companion object {
+        const val ASKS_FOR_PASSWORD = "password"
     }
 }

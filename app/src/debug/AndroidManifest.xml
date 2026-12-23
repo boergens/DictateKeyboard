@@ -7,5 +7,17 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
             android:exported="false"
             android:windowSoftInputMode="stateAlwaysVisible|adjustResize"/>
+
+        <!-- A password manager with one password, to see whether its suggestion gets into the strip. -->
+        <service
+            android:name="dev.patrickgold.florisboard.testing.TestAutofillService"
+            android:exported="true"
+            android:label="Test passwords"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService"/>
+            </intent-filter>
+            <meta-data android:name="android.autofill" android:resource="@xml/test_autofill_service"/>
+        </service>
     </application>
 </manifest>

@@ -157,12 +157,12 @@ jobs:
           for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
             adb shell settings put global $scale 0
           done
-      - name: Test the split keyboard
+      - name: Test the split keyboard and the password manager
         # Not connectedDebugAndroidTest: that uninstalls the app afterwards, and the screenshots with it.
         run: |
           adb install -g app/build/outputs/apk/debug/*.apk
           adb install app/build/outputs/apk/androidTest/debug/*.apk
-          adb shell am instrument -w -e class dev.patrickgold.florisboard.FoldableSplitKeyboardTest \
+          adb shell am instrument -w -e class dev.patrickgold.florisboard.FoldableSplitKeyboardTest,dev.patrickgold.florisboard.PasswordManagerTest \
             io.github.boergens.keyboard.debug.test/androidx.test.runner.AndroidJUnitRunner | tee result.txt
           grep -q '^OK (' result.txt
       - name: Test the language model
