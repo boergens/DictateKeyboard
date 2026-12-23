@@ -564,6 +564,14 @@ class EditorInstance(context: Context) : AbstractEditorInstance(context) {
      */
     fun commitTextRaw(text: String): Boolean = super.commitText(text)
 
+    /** Puts one word, [text], in the place of [words] before the cursor; it goes on being typed. */
+    fun rewriteWords(words: String, text: String): Boolean = rewriteBeforeCursor(words, text).also {
+        if (it) {
+            autoSpace.setInactive()
+            phantomSpace.setInactive()
+        }
+    }
+
     /** Puts [text] in the place of the word being typed, which goes on being typed. */
     fun rewriteWord(text: String): Boolean {
         autoSpace.setInactive()

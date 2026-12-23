@@ -1,6 +1,7 @@
 package dev.patrickgold.florisboard.ime.nlp.reading
 
 import dev.patrickgold.florisboard.ime.nlp.latin.KeyProximityInfo
+import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
@@ -9,10 +10,16 @@ import kotlin.math.max
  * One press of a finger: where it was, in widths of a key, and which key that counted as. [isSure] if there is
  * nothing to be read into it: picked from a popup, typed on real keys, or typed again after it had come out wrong.
  * [haste] is how much faster than usual it followed the press before it ([Pace]), 0 if that is not known.
+ *
+ * It may have been the space bar and yet be meant as a letter: then [bar] is the height of the middle of that bar,
+ * which is so long that only this says how well it was hit. [contact] is kept for the decision log.
  */
 internal data class Press(
     val char: Char, val x: Float = Float.NaN, val y: Float = Float.NaN, val isSure: Boolean = false, val haste: Float = 0f,
-)
+    val bar: Float = Float.NaN, val contact: TouchTrace.Contact? = null,
+) {
+    val isSpace: Boolean get() = char == ' '
+}
 
 /**
  * What everything but the words themselves costs, in nats: the logarithm of how rarely it happens. The numbers
@@ -30,6 +37,8 @@ internal data class Costs(
     val swapped: Float = -7f,
     /** Any letter but that of the nearest key, however close: what the eye sees should not change for nothing. */
     val change: Float = -1f,
+    /** That a space was none, on top of what the press itself costs: two words are made one only for a good reason. */
+    val joined: Float = -3f,
     /** A word that is in no dictionary, before its letters are looked at. */
     val unknown: Float = -6f,
     /** The beginning of one. Cheaper, as it is only to be looked at, and may yet become a word. */
@@ -172,6 +181,9 @@ internal class PressReader(
         beams += step(beams.last(), presses.size - 1)
     }
 
+    /** The presses as they were. */
+    fun presses(): List<Press> = ArrayList(presses)
+
     fun removeLast(): Press? {
         if (presses.isEmpty()) return null
         beams.removeAt(beams.size - 1)
@@ -181,12 +193,22 @@ internal class PressReader(
     /** What pressing at [press] costs if [char] was meant. Nothing for the nearest key, however far it is. */
     private fun miss(press: Press, char: Char): Float {
         if (press.char.lowercaseChar() == char) return 0f
+        if (press.isSpace) return missedLetter(press, char)
         if (press.isSure || press.x.isNaN()) return costs.letter * 1.5f
         val key = if (char in 'a'..'z') keys[char - 'a'] else -1
         val layout = layout
         if (key < 0 || layout == null) return costs.letter
         val excess = layout.sqDistance(key, press.x, press.y) - layout.nearestSqDistance(press.x, press.y)
         return max(costs.change - excess / (2 * costs.scatter * exp(costs.hurry * press.haste)), costs.letter)
+    }
+
+    /** The same for a press of the space bar. */
+    private fun missedLetter(press: Press, char: Char): Float {
+        val key = if (char in 'a'..'z') keys[char - 'a'] else -1
+        val layout = layout
+        if (press.bar.isNaN() || key < 0 || layout == null) return costs.letter * 1.5f
+        val excess = layout.sqDistance(key, press.x, press.y) - (press.y - press.bar) * (press.y - press.bar)
+        return max(costs.change - excess / (2 * costs.scatter * exp(costs.hurry * press.haste)), costs.letter * 1.5f)
     }
 
     private fun step(from: List<State>, at: Int): List<State> {
@@ -310,6 +332,9 @@ internal class PressReader(
         return (rest.take(count) + Word(asTyped, -literal(isOver = true), 0f, -1, -habit(-1))).sortedBy { it.surprise }
     }
 
+    /** The best word all the presses make together, though there is a space among them; null if they make none. */
+    fun joined(): Word? = finished(1 + CHOICES).firstOrNull { it.index >= 0 }?.let { it.copy(surprise = it.surprise - costs.joined) }
+
     private fun words(costs: Map<Int, Float>): List<Word> =
         costs.map { (i, cost) -> Word(capitalize(lexicon.written[i]), -cost - expectation.of(i) - habit(i), -cost, i, -habit(i)) }
             .sortedBy { it.surprise }.distinctBy { it.text }
@@ -335,6 +360,8 @@ internal class PressReader(
 
         /** Next to nothing beats a word the user has insisted on, if the keys were hit well enough to say it. */
         const val TRUSTED = -1f
+
+        const val CHOICES = 4
 
         /** As many of the best readings are looked at for the words they may become. */
         const val LEADERS = 8

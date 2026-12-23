@@ -459,6 +459,17 @@ abstract class AbstractEditorInstance(context: Context) {
         return true
     }
 
+    /** Puts [text] in the place of [words], which stand right before the cursor. False if they do not. */
+    protected fun rewriteBeforeCursor(words: String, text: String): Boolean {
+        val ic = currentInputConnection() ?: return false
+        val content = activeContent
+        if (activeInfo.isRawInputEditor || words.isEmpty() || !content.selection.isCursorMode) return false
+        if (ic.getTextBeforeCursor(words.length, 0)?.toString() != words || !content.textBeforeSelection.endsWith(words)) return false
+        val end = content.selection.start
+        rewrite(ic, content, EditorRange(end - words.length, end), text, behind = "")
+        return true
+    }
+
     /** [range] ends at the cursor. */
     private fun rewrite(ic: InputConnection, content: EditorContent, range: EditorRange, text: String, behind: String) = runBlocking {
         val newContent = content.generateCopy(

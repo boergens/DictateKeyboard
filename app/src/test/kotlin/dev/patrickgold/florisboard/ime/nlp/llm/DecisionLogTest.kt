@@ -145,6 +145,30 @@ class DecisionLogTest {
     }
 
     @Test
+    fun `a space that was taken for a letter shows how close it was to one`() {
+        val centres = EvalKeyboard.centres
+        val bar = centres.getValue('n').second + EvalKeyboard.ROW_HEIGHT
+        val letters = centres.entries.toList()
+        val layout = KeyProximityInfo.Layout(
+            IntArray(27) { if (it < 26) letters[it].key.code else ' '.code },
+            FloatArray(27) { if (it < 26) letters[it].value.first else 5f }, FloatArray(27) { if (it < 26) letters[it].value.second else bar },
+            letters.map { (char, at) -> KeyProximityInfo.KeyBox(char.code, at.first - 0.45f, at.second - 0.5f, 0.9f, 1f) } +
+                KeyProximityInfo.KeyBox(' '.code, 2.5f, bar - 0.5f, 5f, 1f),
+        )
+        val points = "sig al".flatMap { if (it == ' ') listOf(centres.getValue('n').first, bar - 0.5f) else centres.getValue(it).toList() }.toFloatArray()
+        val word = LoggedWord(
+            0, "sig al", "signal", Outcome.READ, LoggedTap.of("sig al", points, layout), keyboard = LoggedKeyboard.of(layout),
+            choices = listOf(LoggedChoice("signal", -3f, -12f), LoggedChoice("sig al", 0f, -21f)),
+        )
+        assertEquals("sig al → signal", word.headline())
+        assertContains(word.explain(), "Made one word of two: the space was more likely a slip.")
+        assertContains(word.explain(), "Pressed: s · i · g · space (close to n) · a · l\n  space missed by 0.50 of a key, n was 0.65 away")
+        assertEquals(mapOf(3 to 'n'), word.meantKeys().mapValues { it.value.code.toChar() })
+        assertEquals(' '.code, word.keyboard!!.find(word.taps[3])!!.code)
+        assertTrue(word.isInDoubt)
+    }
+
+    @Test
     fun `taking a correction back marks the last one of its kind, once`() {
         val other = timr.copy(typed = "teh", result = "the")
         val once = DecisionLog.undone(listOf(other, timr, timr), "timr", "time")

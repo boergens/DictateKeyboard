@@ -739,8 +739,8 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
      * path needs to know, and asking [NlpManager] a second time after the commit would be a different
      * question.
      */
-    private fun endOfWord(): SuggestionCandidate? {
-        nlpManager.reading.reader.finish()?.let { return endOfReadWord(it) }
+    private fun endOfWord(bySpace: Boolean = false): SuggestionCandidate? {
+        nlpManager.reading.finish(bySpace)?.let { return endOfReadWord(it) }
         val word = editorInstance.activeContent.composingText
         val candidate = nlpManager.getAutoCommitCandidate(word)
         nlpManager.logDecision(word, candidate?.text?.toString() ?: word)
@@ -1153,6 +1153,9 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         val restored = correction.replaced.trim()
         if (restored.isNotEmpty()) {
             nlpManager.reading.reader.trust(restored)
+        }
+        // Two words that had been made one are nothing to learn.
+        if (restored.isNotEmpty() && restored.none { it.isWhitespace() }) {
             nlpManager.learnFinishedWord(
                 word = restored,
                 origin = WordOrigin.TYPED,
@@ -1527,7 +1530,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         // Read while the word is still composing; applied below, once the correction path has had its
         // say and declined (issue #333).
         val standaloneCapitalization = pendingStandaloneCapitalization()
-        val candidate = endOfWord()
+        val candidate = endOfWord(bySpace = true)
         if (candidate == null) {
             applyStandaloneCapitalization(standaloneCapitalization)
         }

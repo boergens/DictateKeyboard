@@ -48,8 +48,16 @@ data class LoggedTap(
     /** Whether the finger was nearly as close to the neighbour, which makes a slip likely. Halfway the two are equal. */
     val isClose: Boolean get() = distance != null && neighbourDistance != null && neighbourDistance - distance < 0.35f
 
+    /** What the key is called where it is read about. */
+    val name: String get() = if (key == " ") "space" else key
+
     companion object {
         private const val NEIGHBOURS = 8
+
+        /** The nearest letter but one: what is next to that may be a comma, or the same key on the other half. */
+        private fun nearestLetter(layout: KeyProximityInfo.Layout, x: Float, y: Float, except: Int): Int? =
+            IntArray(NEIGHBOURS).let { out -> out.take(layout.nearestKeys(x, y, out)) }
+                .firstOrNull { layout.codeAt(it) != except && Character.isLetter(layout.codeAt(it)) }
 
         /** [points] as [dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace] keeps them, in widths of a key. */
         internal fun of(
@@ -63,11 +71,19 @@ data class LoggedTap(
             val x = points?.getOrNull(i * 2) ?: Float.NaN
             val y = points?.getOrNull(i * 2 + 1) ?: Float.NaN
             val own = layout?.indexOf(char) ?: -1
+            // The space bar is so long that only its height says how well it was hit.
+            val bar = if (char == ' ') layout?.boxes.orEmpty().filter { it.code == ' '.code }.minByOrNull { abs(it.left + it.width / 2 - x) } else null
+            if (bar != null && layout != null && !x.isNaN()) {
+                val letter = nearestLetter(layout, x, y, except = -1)
+                return@mapIndexed LoggedTap(
+                    key = " ", distance = abs(y - bar.top - bar.height / 2),
+                    neighbour = letter?.let { layout.codeAt(it).toChar().toString() }, neighbourDistance = letter?.let { sqrt(layout.sqDistance(it, x, y)) },
+                    x = x, y = y, major = contact?.major?.takeIf { it > 0f }, minor = contact?.minor?.takeIf { it > 0f }, angle = contact?.angle ?: 0f, at = at,
+                )
+            }
             // No position: a long press, a hardware key, or a word that was not typed in one go.
             if (layout == null || own < 0 || x.isNaN() || y.isNaN()) return@mapIndexed LoggedTap(char.toString(), at = at)
-            // The nearest other letter: what is next to it may be a comma, or the same key on the other half.
-            val nearest = IntArray(NEIGHBOURS).let { out -> out.take(layout.nearestKeys(x, y, out)) }
-            val other = nearest.firstOrNull { layout.codeAt(it) != layout.codeAt(own) && Character.isLetter(layout.codeAt(it)) }
+            val other = nearestLetter(layout, x, y, except = layout.codeAt(own))
             LoggedTap(
                 key = char.toString(),
                 distance = sqrt(layout.sqDistance(own, x, y)),
@@ -91,6 +107,11 @@ data class LoggedKeyboard(val keys: List<Key>) {
     data class Key(val code: Int, val left: Float, val top: Float, val width: Float, val height: Float) {
         val centerX: Float get() = left + width / 2
         val centerY: Float get() = top + height / 2
+    }
+
+    /** The key a press counted as. There may be two space bars. */
+    fun find(tap: LoggedTap): Key? = if (tap.key != " ") find(tap.key.first()) else {
+        keys.filter { it.code == ' '.code }.minByOrNull { abs(it.centerX - (tap.x ?: it.centerX)) }
     }
 
     fun find(char: Char): Key? = keys.firstOrNull { it.code == char.lowercaseChar().code || it.code == char.uppercaseChar().code }
@@ -200,16 +221,16 @@ data class LoggedWord(
                 Outcome.NO_DOUBT -> "Nothing to decide: its keys mean this word only, or nothing known is similar."
                 Outcome.TOO_LATE -> "The model did not answer in time, so the keyboard's own engine decided."
                 Outcome.ENGINE -> if (typed == result) "The keyboard's own engine left it." else "The keyboard's own engine changed it."
-                Outcome.READ -> if (typed == result) "Read as typed." else "Read out of all presses together."
+                Outcome.READ -> if (typed == result) "Read as typed." else if (' ' in typed) "Made one word of two: the space was more likely a slip." else "Read out of all presses together."
                 Outcome.PICKED -> if (position != null) "You took it from the bar, number $position." else "You took it from the bar."
             },
         )
         if (taps.isNotEmpty()) {
-            appendLine("Pressed: " + taps.joinToString(" · ") { if (it.isClose) "${it.key} (close to ${it.neighbour})" else it.key })
+            appendLine("Pressed: " + taps.joinToString(" · ") { if (it.isClose) "${it.name} (close to ${it.neighbour})" else it.name })
             val measured = taps.filter { it.isClose }
             if (measured.isNotEmpty()) {
                 appendLine("  " + measured.joinToString("; ") {
-                    "${it.key} missed by ${it.distance.tidy(2)} of a key, ${it.neighbour} was ${it.neighbourDistance.tidy(2)} away"
+                    "${it.name} missed by ${it.distance.tidy(2)} of a key, ${it.neighbour} was ${it.neighbourDistance.tidy(2)} away"
                 })
             }
         }

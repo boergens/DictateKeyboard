@@ -24,6 +24,11 @@ class LiveReaderTest {
         override val word get() = text.takeLastWhile { it.isLetter() || it == '\'' }
         override fun append(letter: String) { text += letter }
         override fun rewrite(text: String) { this.text = this.text.removeSuffix(word) + text }
+        override fun join(words: String, text: String): Boolean {
+            if (!this.text.endsWith(words)) return false
+            this.text = this.text.removeSuffix(words) + text
+            return true
+        }
         override fun replaceFinished(word: String, better: String): Boolean {
             val end = text.takeLastWhile { !it.isLetter() }
             if (end.length != 1 || !text.removeSuffix(end).endsWith(word)) return false
@@ -67,8 +72,9 @@ class LiveReaderTest {
             return reader.press(char, x + (toX - x) * part, y + (toY - y) * part, EvalKeyboard.layout, context.takeIf { mayBegin })
         }
         fun type(word: String) = word.forEach { press(it) }
-        fun space(): LiveReader.Ending? {
-            val end = reader.finish()
+        /** Presses the space bar, whose middle is one row below the letters, so much [higher]. */
+        fun space(x: Float = 5f, higher: Float = 0f): LiveReader.Ending? {
+            val end = reader.finish(Press(' ', x, BAR - higher, bar = BAR))
             if (end != null && end.text != end.shown) page.rewrite(end.text)
             page.text += " "
             reader.arrive(context)
@@ -77,11 +83,16 @@ class LiveReaderTest {
     }
 
     private companion object {
-        val WORDS = listOf("time", "tim", "tin", "tine", "the", "then", "in", "on", "upon", "a", "Haus", "haus", "raus", "don't", "schon", "schön", "form", "from", "house")
+        val BAR = EvalKeyboard.centres.getValue('n').second + EvalKeyboard.ROW_HEIGHT
+        val WORDS = listOf("signal", "sig", "al", "into", "to", "time", "tim", "tin", "tine", "the", "then", "in", "on", "upon", "a", "Haus", "haus", "raus", "don't", "schon", "schön", "form", "from", "house")
         val STORY = mapOf(
             "once upon a" to mapOf("time" to 0.9, "tin" to 0.01, "house" to 0.02),
             "a letter" to mapOf("from" to 0.8, "form" to 0.001),
             "ein" to mapOf("Haus" to 0.5),
+            "an important" to mapOf("signal" to 0.02, "sig" to 1e-5, "al" to 1e-6),
+            "an important sig" to mapOf("al" to 1e-4),
+            "he went" to mapOf("into" to 0.05, "in" to 0.1),
+            "he went in" to mapOf("to" to 0.05),
             "das ist" to mapOf("schön" to 0.4, "schon" to 0.05),
         )
     }
@@ -272,6 +283,59 @@ class LiveReaderTest {
         assertTrue(desk.reader.finish()!!.candidates.none { '-' in it.text })
     }
 
+    private fun Desk.write(context: String) {
+        page.text = "$context "
+        reader.arrive(context)
+    }
+
+    @Test
+    fun `a space that was a missed letter is taken for that letter`() = desk { desk ->
+        desk.write("an important"); advanceTimeBy(500)
+        desk.type("sig")
+        // At the upper edge of the bar, right below the "n".
+        assertEquals("sig", desk.space(x = EvalKeyboard.centres.getValue('n').first, higher = 0.5f)!!.text)
+        assertEquals("an important sig ", desk.page.text)
+        advanceTimeBy(300)
+        desk.type("al")
+        assertEquals("an important sig al", desk.page.text)
+        val end = desk.space()!!
+        assertEquals(listOf("signal", "signal", "sig al"), listOf(end.text, end.shown, end.typed))
+        assertEquals("an important signal ", desk.page.text)
+        assertEquals(6, end.presses.size)
+        // Taken back once, it is not done again.
+        desk.reader.trust("sig al")
+        desk.write("an important"); advanceTimeBy(500)
+        desk.type("sig"); desk.space(x = EvalKeyboard.centres.getValue('n').first, higher = 0.5f); desk.type("al")
+        assertEquals("sig al", desk.space()!!.let { "sig " + it.text })
+        assertEquals("an important sig al ", desk.page.text)
+    }
+
+    @Test
+    fun `two good words stay two`() = desk { desk ->
+        desk.write("he went"); advanceTimeBy(500)
+        desk.type("in"); desk.space(); advanceTimeBy(300); desk.type("to"); desk.space()
+        assertEquals("he went in to ", desk.page.text)
+    }
+
+    @Test
+    fun `only what stands right behind a space is ever joined`() = desk { desk ->
+        val x = EvalKeyboard.centres.getValue('n').first
+        // Ended by a full stop.
+        desk.write("an important"); advanceTimeBy(500)
+        desk.type("sig"); desk.reader.finish(); desk.page.text += ". "
+        desk.type("al"); desk.space()
+        assertEquals("an important sig. al ", desk.page.text)
+        // Something else has been written in between.
+        desk.write("an important"); advanceTimeBy(500)
+        desk.type("sig"); desk.space(x, 0.5f); desk.page.text = "an important sig x "
+        desk.type("al"); desk.space()
+        assertEquals("an important sig x al ", desk.page.text)
+        // A capital begins something new.
+        desk.write("an important"); advanceTimeBy(500)
+        desk.type("sig"); desk.space(x, 0.5f); desk.type("Al"); desk.space()
+        assertEquals("an important sig Al ", desk.page.text)
+    }
+
     @Test
     fun `what no dictionary has stays as it was typed`() = desk { desk ->
         desk.page.text = "once upon a "
@@ -381,8 +445,12 @@ class LiveReaderTest {
                         assertTrue(page.text.length > settled.length || length == page.text.length, "seed $seed: the press of $char did nothing")
                     }
                     in 14..16 -> {
-                        val end = reader.finish()
+                        val start = page.text.removeSuffix(page.word)
+                        val end = reader.finish(Press(' ', random.nextFloat() * 10, BAR - random.nextFloat() * 0.6f, bar = BAR))
                         if (end != null) {
+                            // Together with the last word, but never with more than that.
+                            if (' ' in end.typed) settled = start.trimEnd().dropLastWhile { it != ' ' }
+                            assertTrue(page.text.startsWith(settled), "seed $seed: \"$start\" has become \"${page.text}\"")
                             assertEquals(end.shown, page.word)
                             if (end.text != end.shown) page.rewrite(end.text)
                         }

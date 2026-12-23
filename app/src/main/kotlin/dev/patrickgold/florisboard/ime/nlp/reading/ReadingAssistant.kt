@@ -42,6 +42,7 @@ class ReadingAssistant(private val context: Context) {
             override val word: String get() = editorInstance.activeContent.composingText
             override fun append(letter: String) { editorInstance.commitChar(letter) }
             override fun rewrite(text: String) { editorInstance.rewriteWord(text) }
+            override fun join(words: String, text: String) = editorInstance.rewriteWords(words, text)
             override fun replaceFinished(word: String, better: String) = editorInstance.rewriteFinishedWord(word, better)
         },
         model = object : LiveReader.Model {
@@ -156,7 +157,19 @@ class ReadingAssistant(private val context: Context) {
         val point = TouchTrace.lastPoint() ?: return false
         val isPlain = editorInstance.determineComposer(subtypeManager.activeSubtype.composer) == Appender
         val place = if (mayBegin && isPlain) placeIn(editorInstance.activeContent) else null
-        return reader.press(char, point[0], point[1], layout, place, TouchTrace.lastTime())
+        return reader.press(char, point[0], point[1], layout, place, TouchTrace.lastTime(), TouchTrace.lastContact())
+    }
+
+    /** The word at the cursor ends, [bySpace] or by another key that is still the last one pressed; null if it is not read here. */
+    internal fun finish(bySpace: Boolean): LiveReader.Ending? = reader.finish(if (bySpace) spacePress() else null)
+
+    /** Where the space bar was hit, null if that is not known. */
+    private fun spacePress(): Press? {
+        val (x, y) = TouchTrace.pendingPoint() ?: return null
+        val bar = KeyProximityInfo.snapshot()?.boxes.orEmpty().filter { it.code == ' '.code }
+            // A split keyboard has two.
+            .minByOrNull { abs(it.left + it.width / 2 - x) } ?: return null
+        return Press(' ', x, y, bar = bar.top + bar.height / 2, contact = TouchTrace.pendingContact())
     }
 
     private companion object {

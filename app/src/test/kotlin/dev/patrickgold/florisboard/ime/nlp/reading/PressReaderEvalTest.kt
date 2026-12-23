@@ -213,6 +213,7 @@ class PressReaderEvalTest {
                     for (typist in typists) { short = true; run("  %-8s".format(typist.name), c, typist, useExact, seeds = 2) }
                 }
             }
+            "spaces" -> spaces(folder!!, words, lexicon, report)
             "speed-says" -> for ((what, isTimed, hesitation) in listOf(
                 Triple("nobody knows the speed", false, 0.0), Triple("it says nothing", true, 0.0), Triple("rare words take a little longer", true, 0.3), Triple("much longer", true, 0.6),
             )) {
@@ -259,6 +260,7 @@ class PressReaderEvalTest {
                                 override val word get() = text.takeLastWhile { !it.isWhitespace() }
                                 override fun append(letter: String) { text += letter }
                                 override fun rewrite(text1: String) { text = text.removeSuffix(word) + text1 }
+                                override fun join(words: String, text: String) = false
                                 override fun replaceFinished(word: String, better: String): Boolean {
                                     if (!text.endsWith("$word ")) return false
                                     text = text.removeSuffix("$word ") + better + " "
@@ -347,6 +349,126 @@ class PressReaderEvalTest {
         report.appendLine("${(System.nanoTime() - started) / 1_000_000_000} s, exact scores: $useExact")
         if (wanted.isNotEmpty()) File(folder, "wanted.jsonl").writeText(wanted.entries.joinToString("\n") { Json.encodeToString(Wanted(it.key, it.value.sorted())) } + "\n")
         File(folder, "report.txt").writeText(report.toString())
+    }
+
+    /** The model itself, asked one question after the other: tools/llm-eval/oracle.cpp, started by READER_EVAL_ORACLE. */
+    private class Oracle(command: String, words: Int) : AutoCloseable {
+        private val process = ProcessBuilder("sh", "-c", command).redirectError(File("/dev/null")).start()
+        private val input = java.io.DataInputStream(process.inputStream.buffered(1 shl 20))
+        private val output = process.outputStream.bufferedWriter()
+        private fun ints(count: Int) = IntArray(count).also {
+            java.nio.ByteBuffer.wrap(input.readNBytes(count * 4)).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(it)
+        }
+        val pieces: Int
+        val starts: Array<IntArray>
+
+        init {
+            val (count, pieceCount) = ints(2)
+            check(count == words)
+            pieces = pieceCount
+            starts = Array(3) { ints(count) }
+        }
+
+        @Synchronized
+        fun expect(context: String): LiveReader.Model.Expected {
+            output.write("E\t$context\n"); output.flush()
+            val atStart = input.readByte().toInt() != 0
+            return LiveReader.Model.Expected(input.readNBytes(pieces), atStart)
+        }
+
+        @Synchronized
+        fun score(context: String, words: List<String>): FloatArray {
+            output.write("S\t$context\t${words.joinToString("\t")}\n"); output.flush()
+            val bytes = java.nio.ByteBuffer.wrap(input.readNBytes(words.size * 4)).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+            return FloatArray(words.size) { bytes[it] }
+        }
+
+        override fun close() { process.destroy() }
+    }
+
+    /**
+     * Whole sentences as they come out, with letters above the space bar that hit it now and then: how many of the
+     * words that are torn by that come back together, and how many that are two are made one.
+     */
+    private fun spaces(folder: File, words: List<String>, lexicon: Lexicon, report: StringBuilder) {
+        val command = System.getenv("READER_EVAL_ORACLE")
+        val oracles = List(4) { Oracle(command, words.size) }
+        val vocabulary = Vocabulary(lexicon, words, oracles[0].starts, emptySet())
+        val sentences = (File(folder, "sentences.tsv").readLines() + File(folder, "pairs.tsv").readLines()).map { it.split('\t')[1] }
+        val bar = EvalKeyboard.centres.getValue('n').second + EvalKeyboard.ROW_HEIGHT
+        val edge = bar - EvalKeyboard.ROW_HEIGHT / 2
+        val typist = Typist("usual", 0.25f)
+        for (joined in System.getenv("READER_EVAL_JOINED").split(' ').map { it.toFloat() }) {
+            var torn = 0; var mended = 0; var pairs = 0; var wrongly = 0; var total = 0; var right = 0
+            val lines = java.util.concurrent.ConcurrentSkipListSet<String>()
+            oracles.mapIndexed { part, oracle -> kotlin.concurrent.thread {
+                for (number in sentences.indices.filter { it % oracles.size == part }) kotlinx.coroutines.test.runTest(timeout = kotlin.time.Duration.parse("9m")) {
+                    var text = ""
+                    val editor = object : LiveReader.Editor {
+                        override val word get() = text.takeLastWhile { !it.isWhitespace() }
+                        override fun append(letter: String) { text += letter }
+                        override fun rewrite(text1: String) { text = text.removeSuffix(word) + text1 }
+                        override fun join(words: String, text1: String): Boolean = text.endsWith(words).also { if (it) text = text.removeSuffix(words) + text1 }
+                        override fun replaceFinished(word: String, better: String): Boolean =
+                            text.endsWith("$word ").also { if (it) text = text.removeSuffix("$word ") + better + " " }
+                    }
+                    val model = object : LiveReader.Model {
+                        override suspend fun expect(context: String) = oracle.expect(context).also { kotlinx.coroutines.delay(80) }
+                        override suspend fun score(context: String, words: List<String>) = oracle.score(context, words).also { kotlinx.coroutines.delay(170) }
+                    }
+                    val reader = LiveReader(editor, model, backgroundScope, kotlinx.coroutines.test.StandardTestDispatcher(testScheduler), Costs(joined = joined))
+                    reader.vocabulary = vocabulary
+                    reader.arrive("")
+                    kotlinx.coroutines.delay(500)
+                    val truths = sentences[number].split(' ')
+                    val rng = java.util.Random(number.toLong())
+                    var tornHere = false
+                    suspend fun space(x: Float, y: Float): LiveReader.Ending? {
+                        val before = text
+                        val end = reader.finish(Press(' ', x, y, bar = bar))
+                        if (end != null && end.text != end.shown) editor.rewrite(end.text)
+                        text += " "
+                        reader.arrive(text.trimEnd())
+                        kotlinx.coroutines.delay(250)
+                        if (end != null && ' ' in end.typed) {
+                            synchronized(this@PressReaderEvalTest) { if (tornHere) mended++ else { wrongly++; lines += "    joined: \"${before.takeLast(35)}\" → ${end.text}" } }
+                        }
+                        return end
+                    }
+                    for ((n, truth) in truths.withIndex()) {
+                        val clean = CandidatePool.plain(truth)
+                        if (clean.isEmpty() || clean.any { it !in EvalKeyboard.centres }) { text += "$truth "; reader.letGo(); reader.arrive(text.trimEnd()); kotlinx.coroutines.delay(250); continue }
+                        val typed = type(clean, typist, rng)
+                        tornHere = false
+                        for ((p, press) in typed.presses.withIndex()) {
+                            // One in fourteen of them comes down too low.
+                            val isTorn = !tornHere && p in 1 until typed.presses.size - 1 && press.char in "xcvbnm" && rng.nextInt(14) == 0
+                            if (isTorn) {
+                                tornHere = true
+                                synchronized(this@PressReaderEvalTest) { torn++ }
+                                val low = edge + kotlin.math.abs(rng.nextGaussian() * 0.15).toFloat()
+                                tornHere = false; space(press.x, low); tornHere = true
+                            } else {
+                                val mayBegin = text.isEmpty() || text.endsWith(" ")
+                                reader.press(press.char, press.x, press.y, EvalKeyboard.layout, text.trimEnd().takeIf { mayBegin })
+                                kotlinx.coroutines.delay(180)
+                            }
+                        }
+                        space((5 + rng.nextGaussian()).toFloat(), maxOf(edge, (bar + rng.nextGaussian() * 0.25).toFloat()))
+                        if (n > 0) synchronized(this@PressReaderEvalTest) { pairs++ }
+                    }
+                    val out = text.trim().split(' ')
+                    // Words in the right order, as many as there are.
+                    val best = Array(truths.size + 1) { IntArray(out.size + 1) }
+                    for (i in truths.indices) for (j in out.indices) best[i + 1][j + 1] =
+                        if (truths[i].equals(out[j], ignoreCase = i == 0)) best[i][j] + 1 else maxOf(best[i][j + 1], best[i + 1][j])
+                    synchronized(this@PressReaderEvalTest) { total += truths.size; right += best[truths.size][out.size] }
+                }
+            } }.forEach { it.join() }
+            report.appendLine("joined=$joined: %.1f%% of %d words right; %d of %d torn words mended; %d of %d pairs joined that are two words".format(100.0 * right / total, total, mended, torn, wrongly, pairs))
+            lines.take(25).forEach(report::appendLine)
+        }
+        oracles.forEach { it.close() }
     }
 
     private fun capital(word: String) = word.replaceFirstChar { it.uppercaseChar() }

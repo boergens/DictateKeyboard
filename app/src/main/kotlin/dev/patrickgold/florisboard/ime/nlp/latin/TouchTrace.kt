@@ -174,6 +174,17 @@ object TouchTrace {
         return if (coordsValid) floatArrayOf(xs[i], ys[i]) else floatArrayOf(EXACT, EXACT)
     }
 
+    @Synchronized
+    fun lastContact(): Contact? = if (chars.isEmpty()) null else contacts[chars.length - 1]
+
+    /** Where the finger is that has not made a character yet, a space for instance; null if that is not known. */
+    @Synchronized
+    fun pendingPoint(): FloatArray? =
+        if (hasPending && !pendingX.isNaN() && !pendingY.isNaN()) floatArrayOf(pendingX, pendingY) else null
+
+    @Synchronized
+    fun pendingContact(): Contact? = pendingContact
+
     /** When the finger came down for the last character, 0 if that is not known. */
     @Synchronized
     fun lastTime(): Long = if (chars.isEmpty()) 0L else contacts[chars.length - 1]?.time ?: 0L

@@ -1,6 +1,7 @@
 package dev.patrickgold.florisboard.ime.nlp.reading
 
 import dev.patrickgold.florisboard.ime.nlp.latin.KeyProximityInfo
+import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
 import dev.patrickgold.florisboard.ime.nlp.llm.VocabularyFiles
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +37,9 @@ internal class LiveReader(
 
         /** Puts [better] in the place of [word], which stands before the cursor with whatever ended it. False if it does not. */
         fun replaceFinished(word: String, better: String): Boolean
+
+        /** Puts [text] in the place of [words], which stand right before the cursor, the last one being [word]. False if they do not. */
+        fun join(words: String, text: String): Boolean
     }
 
     /** What the language model has to say. Null when it has nothing to say. */
@@ -59,6 +63,7 @@ internal class LiveReader(
             place = null
             session = null
             finished = null
+            last = null
             unprepared = null
         }
 
@@ -107,7 +112,7 @@ internal class LiveReader(
     }
 
     /** A word on its way: [shown] is what stands in the text for the presses in [reader]. */
-    private class Session(val place: Place, val reader: PressReader, val isCapital: Boolean) {
+    private class Session(val place: Place, val reader: PressReader, val isCapital: Boolean, val after: Finished?) {
         var shown = ""
 
         /** When the last press came, in milliseconds, and how long each took after the one before it. */
@@ -118,12 +123,16 @@ internal class LiveReader(
         var takenBack = 0
     }
 
-    /** A word that has ended as [text] and is not settled yet. */
-    private class Finished(val session: Session, var text: String)
+    /** A word that has ended as [text], which is so surprising, by the press [space], null if that was not a space. */
+    private class Finished(val session: Session, var text: String, var surprise: Float, val space: Press?, val keys: KeyProximityInfo.Layout)
 
     private var place: Place? = null
     private var session: Session? = null
     private var finished: Finished? = null
+
+    /** The word before the one that is being typed, in case the space between them turns out to be none. */
+    private var last: Finished? = null
+    private var keys: KeyProximityInfo.Layout? = null
     private var unprepared: Expectation? = null
     private var isAsking = false
 
@@ -164,8 +173,11 @@ internal class LiveReader(
      * milliseconds, 0 if that is not known. [context] is the text in front of the word if a new one may begin here,
      * null if not. False if this is not a word to be read, and the letter is to be written as it is.
      */
-    fun press(char: Char, x: Float, y: Float, layout: KeyProximityInfo.Layout, context: String?, at: Long = 0L): Boolean {
+    fun press(
+        char: Char, x: Float, y: Float, layout: KeyProximityInfo.Layout, context: String?, at: Long = 0L, contact: TouchTrace.Contact? = null,
+    ): Boolean {
         settle()
+        keys = layout
         val words = vocabulary ?: return false
         val before = current()
         if (before == null) {
@@ -175,10 +187,13 @@ internal class LiveReader(
             val here = place ?: return false
             val isCapital = here.isCapital(char.isUpperCase())
             val expectation = here.expectation(isCapital) ?: unprepared ?: words.expectation().also { unprepared = it }
-            val next = Session(here, PressReader(words.lexicon, costs, trusted).apply { begin(expectation, layout) }, isCapital)
+            // Only what follows right behind it can belong to the last word.
+            val before = last?.takeIf { it.space != null && context.endsWith(it.text) && !char.isUpperCase() }
+            last = null
+            val next = Session(here, PressReader(words.lexicon, costs, trusted).apply { begin(expectation, layout) }, isCapital, before)
             session = next
             next.lastAt = at
-            next.reader.add(Press(char, x, y))
+            next.reader.add(Press(char, x, y, contact = contact))
             editor.append(char.toString())
             next.shown = char.toString()
             show(next)
@@ -194,7 +209,7 @@ internal class LiveReader(
             val gap = if (at > 0 && before.lastAt > 0) at - before.lastAt else 0L
             before.lastAt = at
             before.gaps += gap
-            before.reader.add(Press(char, x, y, isSure = isCareful, haste = pace.haste(gap)))
+            before.reader.add(Press(char, x, y, isSure = isCareful, haste = pace.haste(gap), contact = contact))
             val shown = before.reader.shown()
             if (shown == before.shown + char) editor.append(char.toString()) else editor.rewrite(shown)
             before.shown = shown
@@ -239,6 +254,7 @@ internal class LiveReader(
     /** The word is not to be read any further: it has been replaced, or goes on with something that is no letter. */
     fun letGo() {
         session = null
+        last = null
         settle()
     }
 
@@ -257,30 +273,57 @@ internal class LiveReader(
         val expected: List<String>,
         /** How long this user usually takes from press to press, in milliseconds. */
         val usualGap: Int,
+        val presses: List<Press>,
     )
 
-    /** The word at the cursor ends here; null if it is not read here. */
-    fun finish(): Ending? {
+    /** The word at the cursor ends here, by the press [space] if it was the space bar; null if it is not read here. */
+    fun finish(space: Press? = null): Ending? {
         settle()
+        last = null
         val word = current() ?: return null
         val candidates = word.reader.finished(CHOICES)
         val expected = word.place.expectation(word.isCapital)?.let { all ->
             all.likeliest(0, all.lexicon.size, EXPECTED).map { word.place.asked(all.lexicon.written[it], word.isCapital) }
         }
-        val end = Ending(candidates.first().text, word.shown, word.reader.typed, candidates, expected.orEmpty(), pace.usualMillis)
+        join(word, candidates.first())?.let { return it }
+        val end = Ending(candidates.first().text, word.shown, word.reader.typed, candidates, expected.orEmpty(), pace.usualMillis, word.reader.presses())
         word.gaps.forEach(pace::learn)
         session = null
-        finished = Finished(word, end.text)
+        finished = Finished(word, end.text, candidates.first().surprise, space, keys!!)
+        last = finished
         // Now, before the next word is asked about: going back in the text would cost the model a lot.
         if (!isAsking) ask(word.place, unknown(word.place, inReach(candidates.take(SURE)), word.isCapital))
         return end
+    }
+
+    /**
+     * Makes one word of the last one and [word], if the space between them was more likely a slip of the finger: the
+     * letters above the bar are easily missed. [alone] is what [word] is by itself. The two are weighed as they
+     * would be if they were typed for the first time, each in its place.
+     */
+    private fun join(word: Session, alone: PressReader.Word): Ending? {
+        val first = word.after ?: return null
+        val space = first.space ?: return null
+        val words = vocabulary ?: return null
+        val presses = first.session.reader.presses() + space + word.reader.presses()
+        val typed = String(CharArray(presses.size) { presses[it].char })
+        if (presses.size > LONGEST || presses.any { it.isSure } || typed.lowercase() in trusted) return null
+        val expectation = first.session.place.expectation(first.session.isCapital) ?: return null
+        val together = PressReader(words.lexicon, costs).apply { begin(expectation, first.keys); presses.forEach(::add) }.joined() ?: return null
+        if (together.surprise >= first.surprise + alone.surprise) return null
+        if (!editor.join("${first.text} ${word.shown}", together.text)) return null
+        session = null
+        val apart = PressReader.Word("${first.text} ${alone.text}", first.surprise + alone.surprise, 0f, NOT_ONE)
+        return Ending(together.text, together.text, typed, listOf(together, apart), emptyList(), pace.usualMillis, presses)
     }
 
     /** Called when the last word has been improved after its end, with what it was and what it is. */
     var onImproved: (typed: String, before: String, after: String) -> Unit = { _, _, _ -> }
 
     private fun improve(word: Finished) {
-        val better = word.session.reader.finished(1).first().text
+        val first = word.session.reader.finished(1).first()
+        val better = first.text
+        word.surprise = first.surprise
         if (better == word.text) return
         if (editor.replaceFinished(word.text, better)) {
             onImproved(word.session.reader.typed, word.text, better)
@@ -357,6 +400,12 @@ internal class LiveReader(
 
         /** So many words of each kind are kept in view. */
         const val CHOICES = 8
+
+        /** As the place in the lexicon of something that is more than one word. */
+        const val NOT_ONE = -2
+
+        /** Two words with more presses than that are no word that was torn apart. */
+        const val LONGEST = 24
 
         /** So many are remembered as what was expected. */
         const val EXPECTED = 6

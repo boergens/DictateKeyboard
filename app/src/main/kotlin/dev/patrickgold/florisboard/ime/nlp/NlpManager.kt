@@ -479,7 +479,8 @@ class NlpManager(context: Context) {
         if (state.isIncognitoMode || state.keyVariation == KeyVariation.PASSWORD || editorInstance.activeInfo.isRawInputEditor) return
         val before = editorInstance.activeContent.textBeforeSelection.removeSuffix(end.shown)
         val layout = KeyProximityInfo.snapshot()
-        val taps = LoggedTap.of(end.typed, TouchTrace.pointsFor(end.typed), layout, TouchTrace.contactsFor(end.typed))
+        val points = FloatArray(end.presses.size * 2) { end.presses[it / 2].run { if (it % 2 == 0) x else y } }
+        val taps = LoggedTap.of(end.typed, points, layout, end.presses.map { it.contact })
         val entry = languageModel.entry(end.typed, end.text, before, taps, engine = null, position = null)
         DecisionLog.add(
             appContext,

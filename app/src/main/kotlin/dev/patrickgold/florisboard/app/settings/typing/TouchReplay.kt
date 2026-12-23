@@ -105,7 +105,7 @@ internal fun TouchReplay(word: LoggedWord, keyboard: LoggedKeyboard, replays: In
                     val down = FastOutSlowInEasing.transform((since / ReplayTimes.PRESS).coerceAtMost(1f))
                     // The last one stands out, those before it fade into the background.
                     val fresh = 1f - ((now - (times.presses.getOrNull(i + 1) ?: times.outcome)) / ReplayTimes.PRESS).coerceIn(0f, 1f)
-                    keyboard.find(tap.key.first())?.let { drawKey(it, left, top, unit, colors.primary.copy(alpha = 0.10f + 0.30f * fresh * down)) }
+                    keyboard.find(tap)?.let { drawKey(it, left, top, unit, colors.primary.copy(alpha = 0.10f + 0.30f * fresh * down)) }
                     val x = tap.x ?: continue
                     val y = tap.y ?: continue
                     val point = place(x, y)
