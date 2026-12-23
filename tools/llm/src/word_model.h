@@ -47,6 +47,16 @@ public:
     // The word at [keep], if any, is scored in any case.
     Choice choose(const std::vector<std::string> & words, const std::vector<float> & evidence, float weight, int keep = -1);
 
+    // The first piece of each word, as it would follow the text ([atStart]: with nothing in front of it).
+    std::vector<int> firstPieces(const std::vector<std::string> & words, bool atStart) const;
+
+    // How likely each of these pieces is to come next. Costs nothing: it is known since the text was read. With
+    // it a whole dictionary can be weighed at once, each word by how it begins.
+    std::vector<float> expect(const std::vector<int> & pieces) const;
+
+    // Whether nothing stands in front of the next word, or a line break.
+    bool atStart() const;
+
     // The most likely next words, best first. [paths] first pieces are followed for up to [steps] more.
     std::vector<std::string> predict(int count, int paths = 12, int steps = 6);
 

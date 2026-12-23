@@ -1,0 +1,229 @@
+package dev.patrickgold.florisboard.ime.nlp.reading
+
+import dev.patrickgold.florisboard.ime.nlp.latin.CandidatePool
+import dev.patrickgold.florisboard.ime.nlp.latin.EvalKeyboard
+import dev.patrickgold.florisboard.ime.nlp.latin.TouchBeamDecoder
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteOrder
+import java.nio.channels.FileChannel
+import java.util.concurrent.ConcurrentHashMap
+import java.util.stream.IntStream
+import kotlin.test.Test
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.jupiter.api.Assumptions.assumeTrue
+
+/**
+ * Types whole sentences with fingers that scatter and slip, and looks at what [PressReader] shows after every
+ * press and leaves behind at every space. The model's part comes from files made by tools/llm-eval (expect.cpp
+ * and score.cpp), so that this runs the very code of the app.
+ *
+ * Runs only when READER_EVAL_DIR names a folder with sentences.tsv, words.txt, freqs.txt, contexts.txt, the
+ * model's `gemma.map` and `gemma.lp`, and, once there is one, `scores.jsonl` for the words in `wanted.jsonl`,
+ * which this writes.
+ */
+class PressReaderEvalTest {
+    @Serializable
+    private data class Wanted(val context: String, val words: List<String>)
+
+    @Serializable
+    private data class Scored(val context: String, val lp: Map<String, Float>, val next: List<String> = emptyList())
+
+    /** How somebody types. The shares are per letter. */
+    data class Typist(val name: String, val scatter: Float, val missed: Double = 0.004, val doubled: Double = 0.003, val swapped: Double = 0.004)
+
+    private class Typed(val truth: String, val keys: String, val presses: List<Press>, val points: FloatArray, val prefixes: IntArray)
+
+    private fun type(word: String, typist: Typist, rng: java.util.Random): Typed {
+        val order = ArrayList<Int>()
+        var i = 0
+        while (i < word.length) {
+            val dice = rng.nextDouble()
+            if (word.length > 2 && dice < typist.missed) { i++; continue }
+            if (i + 1 < word.length && word[i] != word[i + 1] && dice < typist.missed + typist.swapped) { order += i + 1; order += i; i += 2; continue }
+            order += i
+            if (dice > 1 - typist.doubled) order += i
+            i++
+        }
+        if (order.isEmpty()) order += 0
+        val points = FloatArray(order.size * 2)
+        val presses = order.mapIndexed { n, at ->
+            val (x, y) = EvalKeyboard.centres.getValue(word[at])
+            points[n * 2] = x + (rng.nextGaussian() * typist.scatter).toFloat()
+            points[n * 2 + 1] = y + (rng.nextGaussian() * typist.scatter).toFloat()
+            val nearest = IntArray(1).also { EvalKeyboard.layout.nearestKeys(points[n * 2], points[n * 2 + 1], it) }[0]
+            Press(EvalKeyboard.layout.codeAt(nearest).toChar(), points[n * 2], points[n * 2 + 1])
+        }
+        // How much of the word is meant to be there after each press.
+        val prefixes = IntArray(order.size) { n -> order.take(n + 1).max() + 1 }
+        return Typed(word, String(CharArray(presses.size) { presses[it].char }), presses, points, prefixes)
+    }
+
+    private class Tally {
+        var words = 0; var wrongTyped = 0; var fixed = 0; var broken = 0; var right = 0
+        var presses = 0; var typedRight = 0; var shownRight = 0; var shownWorse = 0; var changes = 0
+        var capital = 0; var poolRight = 0; var poolFixed = 0; var poolBroken = 0
+        operator fun plusAssign(o: Tally) {
+            words += o.words; wrongTyped += o.wrongTyped; fixed += o.fixed; broken += o.broken; right += o.right
+            presses += o.presses; typedRight += o.typedRight; shownRight += o.shownRight; shownWorse += o.shownWorse; changes += o.changes
+            capital += o.capital; poolRight += o.poolRight; poolFixed += o.poolFixed; poolBroken += o.poolBroken
+        }
+        fun short(): String = "%5.1f%% right, fixed %4.1f%%, broken %4.2f%% (%4.2f%% but for capitals) | shown %5.1f%%, worse %4.2f%%, changes %4.2f".format(
+            100.0 * right / words, 100.0 * fixed / wrongTyped, 100.0 * broken / (words - wrongTyped), 100.0 * (broken - capital) / (words - wrongTyped),
+            100.0 * shownRight / presses, 100.0 * shownWorse / presses, 1.0 * changes / words)
+
+        fun line(): String = "words right: typed %5.1f%%  now %5.1f%% (fixed %4.1f%%, broken %4.2f%%)  reader %5.1f%% (fixed %4.1f%%, broken %4.2f%%) | while typing: typed %5.1f%%  shown %5.1f%%  worse %4.2f%%  changed back and forth %4.2f/word".format(
+            100.0 * (words - wrongTyped) / words, 100.0 * poolRight / words, 100.0 * poolFixed / wrongTyped.coerceAtLeast(1), 100.0 * poolBroken / (words - wrongTyped),
+            100.0 * right / words, 100.0 * fixed / wrongTyped.coerceAtLeast(1), 100.0 * broken / (words - wrongTyped),
+            100.0 * typedRight / presses, 100.0 * shownRight / presses, 100.0 * shownWorse / presses, 1.0 * changes / words)
+    }
+
+    @Test
+    fun measure() {
+        val folder = System.getenv("READER_EVAL_DIR")?.let(::File)
+        assumeTrue(folder != null, "READER_EVAL_DIR is not set")
+        val words = File(folder, "words.txt").readLines()
+        val freqs = File(folder, "freqs.txt").readLines().map { it.toInt() }
+        val lexicon = Lexicon.of(words.indices.associate { words[it] to freqs[it] })
+        val place = HashMap<String, Int>().apply { words.forEachIndexed { i, w -> put(w, i) } }
+        val at = IntArray(lexicon.size) { place.getValue(lexicon.written[it]) }
+
+        fun map(file: String) = RandomAccessFile(File(folder, file), "r").channel.let { it.map(FileChannel.MapMode.READ_ONLY, 0, it.size()).order(ByteOrder.LITTLE_ENDIAN) }
+        val pieceMap = map("gemma.map").asIntBuffer()
+        val pieceCount = pieceMap[1]
+        // After a space, at the start, and both again for the word with a capital.
+        val pieces = Array(4) { v -> IntArray(lexicon.size) { pieceMap[2 + v * words.size + at[it]] } }
+        val shares = Array(4) { Lexicon.shares(lexicon.commonness, pieces[it], pieceCount) }
+        val lp = map("gemma.lp").asFloatBuffer()
+        val contexts = File(folder, "contexts.txt").readLines().withIndex().associate { (i, c) -> c to i }
+        val json = Json { ignoreUnknownKeys = true }
+        val exact = HashMap<String, Map<String, Float>>()
+        File(folder, "scores.jsonl").takeIf { it.exists() }?.forEachLine { l -> json.decodeFromString<Scored>(l).let { exact[it.context] = it.lp } }
+
+        fun expectation(context: String, trust: Float, useExact: Boolean): Expectation {
+            val row = contexts.getValue(context) * (pieceCount + 1)
+            val v = if (lp[row] > 0) 1 else 0
+            fun of(variant: Int, i: Int) = trust * lp[row + 1 + pieces[variant][i]] + shares[variant][i]
+            // At the start of a sentence every word is judged as if it had its capital, which not everybody types.
+            val logP = FloatArray(lexicon.size) { of(if (context.isEmpty()) v + 2 else v, it) }
+            return Expectation(lexicon, logP).also { e ->
+                if (useExact) {
+                    val known = exact[context].orEmpty()
+                    for (word in known.keys) {
+                        val value = trust * (known[if (context.isEmpty()) capital(word) else word] ?: continue)
+                        indexOf(lexicon, word)?.let { i -> e.learn(i, value) } ?: e.learn(word, value)
+                    }
+                }
+            }
+        }
+
+        val languages = listOf(lexicon).map { l ->
+            val freq = HashMap<String, Int>(); val canonical = HashMap<String, String>()
+            for (i in 0 until l.size) { val key = l.written[i].lowercase(); val f = freqs[at[i]]; if ((freq[key] ?: -1) < f) { freq[key] = f; canonical[key] = l.written[i] } }
+            val sorted = freq.keys.sorted().toTypedArray()
+            CandidatePool.Language(freq, canonical, TouchBeamDecoder.PrefixIndex(sorted, IntArray(sorted.size) { freq.getValue(sorted[it]) }))
+        }
+
+        val sentences = File(folder, "sentences.tsv").readLines().map { it.split('\t') }
+        val wanted = ConcurrentHashMap<String, MutableSet<String>>()
+        val report = StringBuilder()
+        var short = false
+        fun run(title: String, costs: Costs, typist: Typist, useExact: Boolean, seeds: Int = 3, examples: Int = 0, collect: Boolean = false, byGroup: Boolean = false) {
+            val tallies = ConcurrentHashMap<String, Tally>()
+            val seen = ConcurrentHashMap<String, Int>()
+            IntStream.range(0, sentences.size).parallel().forEach { number ->
+                val (group, sentence) = sentences[number]
+                val truths = sentence.split(' ')
+                val tally = Tally()
+                val reader = PressReader(lexicon, costs)
+                truths.forEachIndexed words@{ n, truth ->
+                    val clean = CandidatePool.plain(truth)
+                    if (clean.isEmpty() || clean.any { it !in EvalKeyboard.centres }) return@words
+                    val context = truths.take(n).joinToString(" ")
+                    val expected = expectation(context, costs.trust, useExact)
+                    for (seed in 0 until seeds) {
+                        val typed = type(clean, typist, java.util.Random(number * 100_000L + n * 100 + seed))
+                        fun right(word: String) = word == truth || (n == 0 && word.lowercase() == truth.lowercase())
+                        reader.begin(expected, EvalKeyboard.layout)
+                        var before = ""
+                        for ((p, press) in typed.presses.withIndex()) {
+                            reader.add(press)
+                            val shown = reader.shown()
+                            val meant = clean.take(typed.prefixes[p])
+                            val typedOk = typed.keys.take(p + 1) == meant
+                            val shownOk = CandidatePool.plain(shown) == meant
+                            tally.presses++
+                            if (typedOk) tally.typedRight++
+                            if (shownOk) tally.shownRight++
+                            if (typedOk && !shownOk) tally.shownWorse++
+                            if (!shown.startsWith(before)) tally.changes++
+                            before = shown
+                        }
+                        val finished = reader.finished(10)
+                        val result = finished.first().text
+                        val pool = CandidatePool.of(typed.keys, typed.points, EvalKeyboard.layout, languages)
+                        if (collect) wanted.computeIfAbsent(context) { ConcurrentHashMap.newKeySet() }.let { set -> set += truth; set += finished.map { it.text }; if (pool != null) set += pool.words
+                            if (context.isEmpty()) set += set.map(::capital) }
+                        val now = if (pool == null || !useExact) typed.keys else {
+                            val scores = pool.words.mapIndexed { k, w -> 0.6f * (exact.getValue(context)[w] ?: -30f) + pool.evidence[k] }
+                            val best = scores.indices.maxBy { scores[it] }
+                            if (best != pool.typed && scores[best] - scores[pool.typed] >= if (pool.isKnown) 4f else 6f) pool.words[best] else typed.keys
+                        }
+                        tally.words++
+                        val wasRight = right(typed.keys)
+                        if (!wasRight) tally.wrongTyped++
+                        if (right(result)) { tally.right++; if (!wasRight) tally.fixed++ } else if (wasRight) { tally.broken++; if (result.equals(truth, ignoreCase = true)) tally.capital++ }
+                        if (right(now)) { tally.poolRight++; if (!wasRight) tally.poolFixed++ } else if (wasRight) tally.poolBroken++
+                        if (!right(result)) seen.merge("…${context.takeLast(25)} [${typed.keys}] → $result, not $truth" + if (wasRight) "  BROKEN" else "", 1, Int::plus)
+                    }
+                }
+                synchronized(tallies) { tallies.getOrPut("all") { Tally() } += tally; tallies.getOrPut(group) { Tally() } += tally }
+            }
+            if (short) { report.appendLine(title + tallies.getValue("all").short()); return }
+            report.appendLine("$title\n    " + tallies.getValue("all").line())
+            if (byGroup) for (g in listOf("en", "de", "mix", "names")) report.appendLine("    %-6s".format(g) + tallies.getValue(g).line())
+            for (line in seen.keys.sorted().sortedByDescending { "BROKEN" in it }.take(examples)) report.appendLine("      $line")
+        }
+        val typists = listOf(Typist("careful", 0.18f, 0.002, 0.002, 0.002), Typist("usual", 0.25f), Typist("sloppy", 0.32f, 0.008, 0.005, 0.008))
+        val useExact = exact.isNotEmpty() && System.getenv("READER_EVAL_EXACT") != "0"
+        val started = System.nanoTime()
+        when (System.getenv("READER_EVAL_MODE") ?: "") {
+            "tune" -> {
+                val base = Costs()
+                // Lines of "name=value name=value", every one a trial.
+                for (trial in File(folder, "trials.txt").readLines()) {
+                    var c = base
+                    for (part in trial.split(' ').filter { '=' in it }) {
+                        val (name, value) = part.split('='); val v = value.toFloat()
+                        c = when (name) {
+                            "scatter" -> c.copy(scatter = v); "letter" -> c.copy(letter = v); "missed" -> c.copy(missed = v); "missedDouble" -> c.copy(missedDouble = v)
+                            "extra" -> c.copy(extra = v); "doubled" -> c.copy(doubled = v); "swapped" -> c.copy(swapped = v); "change" -> c.copy(change = v)
+                            "unknown" -> c.copy(unknown = v); "trust" -> c.copy(trust = v); "unknownYet" -> c.copy(unknownYet = v)
+                            else -> error(name)
+                        }
+                    }
+                    report.appendLine(trial)
+                    for (typist in typists) { short = true; run("  %-8s".format(typist.name), c, typist, useExact, seeds = 2) }
+                }
+            }
+            else -> for (typist in typists) run(typist.toString(), Costs(), typist, useExact, examples = if (typist.name == "usual") 45 else 0, collect = !useExact, byGroup = true)
+        }
+        report.appendLine("${(System.nanoTime() - started) / 1_000_000_000} s, exact scores: $useExact")
+        if (wanted.isNotEmpty()) File(folder, "wanted.jsonl").writeText(wanted.entries.joinToString("\n") { Json.encodeToString(Wanted(it.key, it.value.sorted())) } + "\n")
+        File(folder, "report.txt").writeText(report.toString())
+    }
+
+    private fun capital(word: String) = word.replaceFirstChar { it.uppercaseChar() }
+
+    private fun indexOf(lexicon: Lexicon, word: String): Int? {
+        val range = lexicon.index.rangeOf(CandidatePool.plain(word))
+        if (range < 0) return null
+        var i = (range ushr 32).toInt()
+        val hi = (range and 0xFFFFFFFFL).toInt()
+        val length = CandidatePool.plain(word).length
+        while (i < hi && lexicon.plain[i].length == length) { if (lexicon.written[i] == word) return i; i++ }
+        return null
+    }
+}

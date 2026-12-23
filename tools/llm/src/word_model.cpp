@@ -202,6 +202,29 @@ void WordModel::setContext(const std::string & text) {
     m.atStart = whole.empty() || whole.back() == '\n';
 }
 
+bool WordModel::atStart() const { return impl->atStart; }
+
+std::vector<int> WordModel::firstPieces(const std::vector<std::string> & words, bool atStart) const {
+    const Impl & m = *impl;
+    std::vector<int> out;
+    out.reserve(words.size());
+    for (const auto & word : words) {
+        const auto tokens = m.tokenize((atStart || m.addsSpace ? "" : " ") + word, false);
+        out.push_back(tokens.empty() ? -1 : tokens[0]);
+    }
+    return out;
+}
+
+std::vector<float> WordModel::expect(const std::vector<int> & pieces) const {
+    const Impl & m = *impl;
+    std::vector<float> out;
+    out.reserve(pieces.size());
+    for (const int piece : pieces) {
+        out.push_back(piece < 0 || piece >= m.vocabSize ? -100.0f : m.next[piece] - m.nextSoftmax.norm);
+    }
+    return out;
+}
+
 std::vector<float> WordModel::score(const std::vector<std::string> & words) {
     Impl & m = *impl;
     const llama_pos start = (llama_pos) m.tokens.size();
