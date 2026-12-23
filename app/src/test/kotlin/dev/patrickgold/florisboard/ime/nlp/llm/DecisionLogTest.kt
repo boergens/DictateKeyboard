@@ -132,6 +132,16 @@ class DecisionLogTest {
         assertFalse(clear.isInDoubt)
         assertTrue(clear.copy(choices = listOf(LoggedChoice("time", 0f, -2f), LoggedChoice("tine", 0f, -4f))).isInDoubt)
         assertContains(clear.explain(), "Read as typed.")
+
+        val fast = read.copy(
+            taps = read.taps.mapIndexed { i, tap -> tap.copy(at = i * 110) }, usualGap = 180,
+            choices = listOf(LoggedChoice("time", -1.4f, -2.4f, speed = -0.3f), LoggedChoice("timr", 0f, -15.8f, isUnknown = true, speed = -1.8f)),
+        )
+        assertContains(fast.explain(), "Speed: 110 ms from press to press, usually 180, so more likely a common word")
+        assertContains(fast.explain(), "(fingers + sentence + speed)")
+        assertContains(fast.explain(), "  timr: −15.8 = 0.0 + −14.0 + −1.8  ← as typed, but in no dictionary")
+        assertContains(fast.copy(usualGap = 80).explain(), "so more likely a rare word or as typed")
+        assertFalse("Speed" in fast.copy(usualGap = null).explain())
     }
 
     @Test

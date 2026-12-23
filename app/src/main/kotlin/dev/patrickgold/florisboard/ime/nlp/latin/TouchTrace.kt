@@ -174,6 +174,10 @@ object TouchTrace {
         return if (coordsValid) floatArrayOf(xs[i], ys[i]) else floatArrayOf(EXACT, EXACT)
     }
 
+    /** When the finger came down for the last character, 0 if that is not known. */
+    @Synchronized
+    fun lastTime(): Long = if (chars.isEmpty()) 0L else contacts[chars.length - 1]?.time ?: 0L
+
     /** The [Contact] behind every character of [word], or null when the trace does not describe that word. */
     @Synchronized
     fun contactsFor(word: String): List<Contact?>? =

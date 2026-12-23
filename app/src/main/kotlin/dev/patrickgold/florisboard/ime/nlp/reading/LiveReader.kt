@@ -46,6 +46,9 @@ internal class LiveReader(
         suspend fun score(context: String, words: List<String>): FloatArray?
     }
 
+    /** How fast this user types. */
+    var pace = Pace()
+
     /** Tells whoever shows suggestions that there are other ones. */
     var onChange: () -> Unit = {}
 
@@ -107,6 +110,10 @@ internal class LiveReader(
     private class Session(val place: Place, val reader: PressReader, val isCapital: Boolean) {
         var shown = ""
 
+        /** When the last press came, in milliseconds, and how long each took after the one before it. */
+        var lastAt = 0L
+        val gaps = ArrayList<Long>()
+
         /** So many presses have been taken back, and the next ones are made with more care. */
         var takenBack = 0
     }
@@ -153,11 +160,11 @@ internal class LiveReader(
     // --- While a word is typed --------------------------------------------------------------------------
 
     /**
-     * The key of [char] has been pressed at ([x], [y]), NaN if that says nothing. [context] is the text in front
-     * of the word if a new one may begin here, null if not. False if this is not a word to be read, and the letter
-     * is to be written as it is.
+     * The key of [char] has been pressed at ([x], [y]), NaN if that says nothing, and at the moment [at] in
+     * milliseconds, 0 if that is not known. [context] is the text in front of the word if a new one may begin here,
+     * null if not. False if this is not a word to be read, and the letter is to be written as it is.
      */
-    fun press(char: Char, x: Float, y: Float, layout: KeyProximityInfo.Layout, context: String?): Boolean {
+    fun press(char: Char, x: Float, y: Float, layout: KeyProximityInfo.Layout, context: String?, at: Long = 0L): Boolean {
         settle()
         val words = vocabulary ?: return false
         val before = current()
@@ -170,6 +177,7 @@ internal class LiveReader(
             val expectation = here.expectation(isCapital) ?: unprepared ?: words.expectation().also { unprepared = it }
             val next = Session(here, PressReader(words.lexicon, costs, trusted).apply { begin(expectation, layout) }, isCapital)
             session = next
+            next.lastAt = at
             next.reader.add(Press(char, x, y))
             editor.append(char.toString())
             next.shown = char.toString()
@@ -183,7 +191,10 @@ internal class LiveReader(
             }
             val isCareful = before.takenBack > 0
             if (isCareful) before.takenBack--
-            before.reader.add(Press(char, x, y, isSure = isCareful))
+            val gap = if (at > 0 && before.lastAt > 0) at - before.lastAt else 0L
+            before.lastAt = at
+            before.gaps += gap
+            before.reader.add(Press(char, x, y, isSure = isCareful, haste = pace.haste(gap)))
             val shown = before.reader.shown()
             if (shown == before.shown + char) editor.append(char.toString()) else editor.rewrite(shown)
             before.shown = shown
@@ -244,6 +255,8 @@ internal class LiveReader(
         val text: String, val shown: String, val typed: String, val candidates: List<PressReader.Word>,
         /** The words that were expected here before the first press. */
         val expected: List<String>,
+        /** How long this user usually takes from press to press, in milliseconds. */
+        val usualGap: Int,
     )
 
     /** The word at the cursor ends here; null if it is not read here. */
@@ -254,7 +267,8 @@ internal class LiveReader(
         val expected = word.place.expectation(word.isCapital)?.let { all ->
             all.likeliest(0, all.lexicon.size, EXPECTED).map { word.place.asked(all.lexicon.written[it], word.isCapital) }
         }
-        val end = Ending(candidates.first().text, word.shown, word.reader.typed, candidates, expected.orEmpty())
+        val end = Ending(candidates.first().text, word.shown, word.reader.typed, candidates, expected.orEmpty(), pace.usualMillis)
+        word.gaps.forEach(pace::learn)
         session = null
         finished = Finished(word, end.text)
         // Now, before the next word is asked about: going back in the text would cost the model a lot.

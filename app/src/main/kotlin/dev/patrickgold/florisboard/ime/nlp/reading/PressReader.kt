@@ -8,8 +8,11 @@ import kotlin.math.max
 /**
  * One press of a finger: where it was, in widths of a key, and which key that counted as. [isSure] if there is
  * nothing to be read into it: picked from a popup, typed on real keys, or typed again after it had come out wrong.
+ * [haste] is how much faster than usual it followed the press before it ([Pace]), 0 if that is not known.
  */
-internal data class Press(val char: Char, val x: Float = Float.NaN, val y: Float = Float.NaN, val isSure: Boolean = false)
+internal data class Press(
+    val char: Char, val x: Float = Float.NaN, val y: Float = Float.NaN, val isSure: Boolean = false, val haste: Float = 0f,
+)
 
 /**
  * What everything but the words themselves costs, in nats: the logarithm of how rarely it happens. The numbers
@@ -31,6 +34,13 @@ internal data class Costs(
     val unknown: Float = -6f,
     /** The beginning of one. Cheaper, as it is only to be looked at, and may yet become a word. */
     val unknownYet: Float = -2f,
+    /**
+     * What haste says about the word: fingers run by themselves only through words they know. So much a word gains
+     * or loses, times how rare it is and how fast it was typed. Not fitted, as nobody has typed for it yet.
+     */
+    val habit: Float = 0.3f,
+    /** What haste does to the aim: how much more presses scatter the faster they come. Not fitted either. */
+    val hurry: Float = 0.5f,
     /** How much of the model's opinion counts. */
     val trust: Float = 0.8f,
 )
@@ -119,9 +129,10 @@ internal class PressReader(
 
     /**
      * A word that may have been meant. The lower its [surprise], the better; [fingers] is the part of it that
-     * the presses are to blame for, and [index] its place in the lexicon, -1 for what is not in there.
+     * the presses are to blame for, [speed] the part that is due to how fast they came, and [index] its place in
+     * the lexicon, -1 for what is not in there.
      */
-    data class Word(val text: String, val surprise: Float, val fingers: Float, val index: Int)
+    data class Word(val text: String, val surprise: Float, val fingers: Float, val index: Int, val speed: Float = 0f)
 
     private val presses = ArrayList<Press>()
     private val beams = ArrayList<List<State>>()
@@ -136,6 +147,7 @@ internal class PressReader(
     fun begin(expectation: Expectation, layout: KeyProximityInfo.Layout) {
         presses.clear()
         beams.clear()
+        haste = 0f
         this.expectation = expectation
         this.layout = layout
         for (i in keys.indices) keys[i] = layout.indexOf('a' + i)
@@ -156,13 +168,14 @@ internal class PressReader(
 
     fun add(press: Press) {
         presses += press
+        feelHaste()
         beams += step(beams.last(), presses.size - 1)
     }
 
     fun removeLast(): Press? {
         if (presses.isEmpty()) return null
         beams.removeAt(beams.size - 1)
-        return presses.removeAt(presses.size - 1)
+        return presses.removeAt(presses.size - 1).also { feelHaste() }
     }
 
     /** What pressing at [press] costs if [char] was meant. Nothing for the nearest key, however far it is. */
@@ -173,7 +186,7 @@ internal class PressReader(
         val layout = layout
         if (key < 0 || layout == null) return costs.letter
         val excess = layout.sqDistance(key, press.x, press.y) - layout.nearestSqDistance(press.x, press.y)
-        return max(costs.change - excess / (2 * costs.scatter), costs.letter)
+        return max(costs.change - excess / (2 * costs.scatter * exp(costs.hurry * press.haste)), costs.letter)
     }
 
     private fun step(from: List<State>, at: Int): List<State> {
@@ -220,9 +233,26 @@ internal class PressReader(
         return found.values.filter { it.total >= best - WINDOW }.sortedByDescending { it.total }.take(BEAM)
     }
 
+    /** How much faster than usual the word has been typed so far; carefully, as long as there is little to go by. */
+    private var haste = 0f
+
+    private fun feelHaste() {
+        var sum = 0f
+        for (i in 1 until presses.size) sum += presses[i].haste
+        haste = sum / (presses.size + 0.5f)
+    }
+
+    /** What the speed says about the word [index], or about a string that is no word at all if that is -1. */
+    private fun habit(index: Int): Float =
+        -costs.habit * haste * (if (index < 0) Lexicon.RAREST else -lexicon.commonness[index])
+
     /** How surprising the presses are as they stand, as something no dictionary has. */
     private fun literal(isOver: Boolean): Float {
         if (typed.lowercase() in trusted) return TRUSTED
+        return asString(isOver) + habit(-1)
+    }
+
+    private fun asString(isOver: Boolean): Float {
         val guess = (if (isOver) costs.unknown else costs.unknownYet) + lexicon.spell(typed.lowercase(), isOver)
         return if (isOver) max(guess, expectation.of(typed) ?: guess) else guess
     }
@@ -230,9 +260,15 @@ internal class PressReader(
     /** The best reading of the presses as the beginning of a word, or as a whole one: its letters so far. */
     fun shown(): String {
         // Something has to be seen of a press, even if it was most likely a stray one.
-        val best = beams.last().firstOrNull { it.owed == NONE && it.depth > 0 }
-        if (best == null || literal(isOver = false) > best.total) return typed
-        return capitalize(beginning(expectation.likeliest(best.lo, best.hi), best.depth))
+        var best: State? = null
+        var word = -1
+        var total = literal(isOver = false)
+        for (state in beams.last().asSequence().filter { it.owed == NONE && it.depth > 0 }.take(LEADERS)) {
+            val likeliest = expectation.likeliest(state.lo, state.hi)
+            val hope = state.total + habit(likeliest)
+            if (hope >= total) { best = state; word = likeliest; total = hope }
+        }
+        return if (best == null) typed else capitalize(beginning(word, best.depth))
     }
 
     /** The first [depth] letters of the word [index] as it is written: `don'` for the `don` of `don't`, as `t` is to come. */
@@ -271,11 +307,11 @@ internal class PressReader(
         val rest = words(found)
         val asTyped = typed
         if (rest.any { it.text == asTyped }) return rest.take(count)
-        return (rest.take(count) + Word(asTyped, -literal(isOver = true), 0f, -1)).sortedBy { it.surprise }
+        return (rest.take(count) + Word(asTyped, -literal(isOver = true), 0f, -1, -habit(-1))).sortedBy { it.surprise }
     }
 
     private fun words(costs: Map<Int, Float>): List<Word> =
-        costs.map { (i, cost) -> Word(capitalize(lexicon.written[i]), -cost - expectation.of(i), -cost, i) }
+        costs.map { (i, cost) -> Word(capitalize(lexicon.written[i]), -cost - expectation.of(i) - habit(i), -cost, i, -habit(i)) }
             .sortedBy { it.surprise }.distinctBy { it.text }
 
     /** The words this may become, whole ones and those it is only the beginning of, the likeliest first. */

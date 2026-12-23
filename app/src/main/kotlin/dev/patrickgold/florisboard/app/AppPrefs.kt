@@ -1814,6 +1814,11 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
             key = "suggestion__live_reading",
             default = true,
         )
+        // How long the user takes from one press to the next within a word, in milliseconds; 0 until it is known.
+        val typingPace = int(
+            key = "suggestion__typing_pace",
+            default = 0,
+        )
         val languageModelChoice = enum(
             key = "suggestion__language_model_choice",
             default = LanguageModelChoice.AUTOMATIC,

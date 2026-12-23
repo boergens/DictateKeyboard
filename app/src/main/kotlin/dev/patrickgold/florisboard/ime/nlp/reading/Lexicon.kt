@@ -75,6 +75,9 @@ internal class Lexicon private constructor(
     }
 
     companion object {
+        /** How rare a string is that no dictionary has, on the scale of [commonness]. */
+        const val RAREST = 12f
+
         /** The dictionaries' numbers, 128 to 255, are the logarithm of how often a word was counted. This is what they span. */
         private const val SPAN = 12f
 

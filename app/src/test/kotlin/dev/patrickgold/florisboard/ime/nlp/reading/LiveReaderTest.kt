@@ -130,6 +130,59 @@ class LiveReaderTest {
         assertEquals("a letter fro", desk.page.text, "before the model spoke it was $before")
     }
 
+    /** "tge" is an abbreviation somewhere, but nobody rattles it off. */
+    @Test
+    fun `what is typed fast is taken for a word one knows, and what is typed slowly as it is`() {
+        val lexicon = Lexicon.of(mapOf("the" to 255, "then" to 240, "tee" to 180))
+        fun read(haste: Float, says: Float): PressReader {
+            val expectation = Expectation(lexicon, FloatArray(lexicon.size) { if (lexicon.written[it] == "the") says else -20f })
+            return PressReader(lexicon).apply {
+                begin(expectation, EvalKeyboard.layout)
+                "tge".forEachIndexed { i, char -> EvalKeyboard.centres.getValue(char).let { (x, y) -> add(Press(char, x, y, haste = if (i == 0) 0f else haste)) } }
+            }
+        }
+        // Just as surprising one way as the other, as far as the fingers and the sentence go.
+        val usual = read(0f, says = 0f).finished(9)
+        val tie = usual.first { it.text == "the" }.surprise - usual.first { it.text == "tge" }.surprise
+        assertEquals("the", read(0.6f, says = tie).finished(3).first().text)
+        assertEquals("tge", read(-0.6f, says = tie).finished(3).first().text)
+        // It tips the scales, no more: a slow word is still corrected where there is no doubt.
+        assertEquals("the", read(-0.6f, says = 0f).finished(3).first().text)
+        assertEquals("the", read(0.6f, says = 0f).shown())
+    }
+
+    @Test
+    fun `fast is what is fast for this user`() {
+        val pace = Pace()
+        repeat(600) { pace.learn(100) }
+        assertEquals(100, pace.usualMillis.let { (it + 5) / 10 * 10 })
+        assertEquals(0f, pace.haste(100), 0.05f)
+        assertEquals(0.7f, pace.haste(40))
+        assertTrue(pace.haste(190) < -0.6f)
+        // Somebody was thinking, or it is not known.
+        assertEquals(0f, pace.haste(3000))
+        assertEquals(0f, pace.haste(0))
+        repeat(50) { pace.learn(5000) }
+        assertEquals(0f, pace.haste(100), 0.05f)
+        assertEquals(pace.usualMillis, Pace(pace.usualMillis).usualMillis, "It is the same the next day")
+    }
+
+    @Test
+    fun `the reader learns the pace from the presses of finished words`() = desk { desk ->
+        var now = 1000L
+        repeat(200) {
+            desk.page.text = "x "
+            for (char in "house") {
+                val (x, y) = EvalKeyboard.centres.getValue(char)
+                now += 100
+                assertTrue(desk.reader.press(char, x, y, EvalKeyboard.layout, "x", now))
+            }
+            now += 5000
+            desk.reader.finish()
+        }
+        assertTrue(desk.reader.pace.usualMillis in 98..105, "${desk.reader.pace.usualMillis}")
+    }
+
     @Test
     fun `the last word may still change until the next key, and not after`() = runTest {
         for (isNextWordBegun in listOf(false, true)) {

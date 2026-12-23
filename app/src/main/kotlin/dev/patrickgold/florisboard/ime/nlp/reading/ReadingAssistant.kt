@@ -14,6 +14,7 @@ import dev.patrickgold.florisboard.ime.nlp.llm.VocabularyFiles
 import dev.patrickgold.florisboard.ime.text.composing.Appender
 import dev.patrickgold.florisboard.subtypeManager
 import java.io.File
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,6 +62,13 @@ class ReadingAssistant(private val context: Context) {
         }
     }
 
+    /** The speed is remembered from one day to the next. To be called now and then. */
+    fun keepPace() {
+        val usual = reader.pace.usualMillis
+        val known = prefs.suggestion.typingPace.get()
+        if (abs(usual - known) > known / 50) scope.launch { prefs.suggestion.typingPace.set(usual) }
+    }
+
     val isOn: Boolean get() = prefs.suggestion.liveReading.get() && prefs.suggestion.autoCorrect.get() && isPrepared
 
     /** Has the model look at the words of [provider], if it has not yet or if there are new ones. Takes its time. */
@@ -76,6 +84,10 @@ class ReadingAssistant(private val context: Context) {
                 val vocabulary = build(words, setup.name) ?: return@launch
                 if (prepared != name || reader.vocabulary == null) reader.vocabulary = vocabulary
                 prepared = name
+                if (!isPaceKnown) {
+                    isPaceKnown = true
+                    reader.pace = Pace(prefs.suggestion.typingPace.get())
+                }
                 isPrepared = true
                 arrive(editorInstance.activeContent)
             } catch (e: CancellationException) {
@@ -87,6 +99,7 @@ class ReadingAssistant(private val context: Context) {
     }
 
     private var prepared = ""
+    private var isPaceKnown = false
 
     private suspend fun build(words: LatinLanguageProvider.AllWords, model: String): Vocabulary? = withContext(Dispatchers.IO) {
         val folder = File(context.noBackupFilesDir, "llm-words").apply { mkdirs() }
@@ -143,7 +156,7 @@ class ReadingAssistant(private val context: Context) {
         val point = TouchTrace.lastPoint() ?: return false
         val isPlain = editorInstance.determineComposer(subtypeManager.activeSubtype.composer) == Appender
         val place = if (mayBegin && isPlain) placeIn(editorInstance.activeContent) else null
-        return reader.press(char, point[0], point[1], layout, place)
+        return reader.press(char, point[0], point[1], layout, place, TouchTrace.lastTime())
     }
 
     private companion object {

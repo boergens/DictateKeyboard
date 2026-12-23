@@ -32,11 +32,13 @@ class PressReaderEvalTest {
     private data class Scored(val context: String, val lp: Map<String, Float>, val next: List<String> = emptyList())
 
     /** How somebody types. The shares are per letter. */
-    data class Typist(val name: String, val scatter: Float, val missed: Double = 0.004, val doubled: Double = 0.003, val swapped: Double = 0.004)
+    data class Typist(val name: String, val scatter: Float, val missed: Double = 0.004, val doubled: Double = 0.003, val swapped: Double = 0.004,
+        /** Whether the time between presses is known, and how much more of it a rare word takes, as a logarithm. */
+        val isTimed: Boolean = false, val hesitation: Double = 0.0)
 
     private class Typed(val truth: String, val keys: String, val presses: List<Press>, val points: FloatArray, val prefixes: IntArray)
 
-    private fun type(word: String, typist: Typist, rng: java.util.Random): Typed {
+    private fun type(word: String, typist: Typist, rng: java.util.Random, rarity: Float = 0f): Typed {
         val order = ArrayList<Int>()
         var i = 0
         while (i < word.length) {
@@ -54,7 +56,9 @@ class PressReaderEvalTest {
             points[n * 2] = x + (rng.nextGaussian() * typist.scatter).toFloat()
             points[n * 2 + 1] = y + (rng.nextGaussian() * typist.scatter).toFloat()
             val nearest = IntArray(1).also { EvalKeyboard.layout.nearestKeys(points[n * 2], points[n * 2 + 1], it) }[0]
-            Press(EvalKeyboard.layout.codeAt(nearest).toChar(), points[n * 2], points[n * 2 + 1])
+            // People differ from press to press by about a third, whatever they type.
+            val haste = if (typist.isTimed && n > 0) (0.3 * rng.nextGaussian() - typist.hesitation * (rarity / 12 - 0.35)).toFloat().coerceIn(-0.7f, 0.7f) else 0f
+            Press(EvalKeyboard.layout.codeAt(nearest).toChar(), points[n * 2], points[n * 2 + 1], haste = haste)
         }
         // How much of the word is meant to be there after each press.
         val prefixes = IntArray(order.size) { n -> order.take(n + 1).max() + 1 }
@@ -144,7 +148,8 @@ class PressReaderEvalTest {
                     val context = truths.take(n).joinToString(" ")
                     val expected = expectation(context, costs.trust, useExact)
                     for (seed in 0 until seeds) {
-                        val typed = type(clean, typist, java.util.Random(number * 100_000L + n * 100 + seed))
+                        val rarity = -(lexicon.find(truth) { it.equals(truth, ignoreCase = true) }.maxOfOrNull { lexicon.commonness[it] } ?: -Lexicon.RAREST)
+                        val typed = type(clean, typist, java.util.Random(number * 100_000L + n * 100 + seed), rarity)
                         fun right(word: String) = word == truth || (n == 0 && word.lowercase() == truth.lowercase())
                         reader.begin(expected, EvalKeyboard.layout)
                         var before = ""
@@ -200,13 +205,19 @@ class PressReaderEvalTest {
                         c = when (name) {
                             "scatter" -> c.copy(scatter = v); "letter" -> c.copy(letter = v); "missed" -> c.copy(missed = v); "missedDouble" -> c.copy(missedDouble = v)
                             "extra" -> c.copy(extra = v); "doubled" -> c.copy(doubled = v); "swapped" -> c.copy(swapped = v); "change" -> c.copy(change = v)
-                            "unknown" -> c.copy(unknown = v); "trust" -> c.copy(trust = v); "unknownYet" -> c.copy(unknownYet = v)
+                            "unknown" -> c.copy(unknown = v); "trust" -> c.copy(trust = v); "unknownYet" -> c.copy(unknownYet = v); "habit" -> c.copy(habit = v); "hurry" -> c.copy(hurry = v)
                             else -> error(name)
                         }
                     }
                     report.appendLine(trial)
                     for (typist in typists) { short = true; run("  %-8s".format(typist.name), c, typist, useExact, seeds = 2) }
                 }
+            }
+            "speed-says" -> for ((what, isTimed, hesitation) in listOf(
+                Triple("nobody knows the speed", false, 0.0), Triple("it says nothing", true, 0.0), Triple("rare words take a little longer", true, 0.3), Triple("much longer", true, 0.6),
+            )) {
+                short = true
+                for (typist in typists) run("%-32s %-8s".format(what, typist.name), Costs(), typist.copy(isTimed = isTimed, hesitation = hesitation), useExact)
             }
             "cases" -> {
                 // cases.tsv: the text before, what was pressed, and how far off each press was ("0:0.4 4:-0.2,0.1", down or right,down).

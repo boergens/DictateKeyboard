@@ -6,6 +6,7 @@ import dev.patrickgold.florisboard.ime.nlp.latin.KeyProximityInfo
 import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
 import java.io.File
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
@@ -102,8 +103,8 @@ data class LoggedKeyboard(val keys: List<Key>) {
 
 /** A word that was up for choice. [score] is what decided, null if it was out of the race without a closer look. */
 @Serializable
-data class LoggedChoice(val word: String, val fingers: Float, val score: Float? = null, val isUnknown: Boolean = false) {
-    val sentence: Float? get() = score?.minus(fingers)
+data class LoggedChoice(val word: String, val fingers: Float, val score: Float? = null, val isUnknown: Boolean = false, val speed: Float = 0f) {
+    val sentence: Float? get() = score?.minus(fingers)?.minus(speed)
 }
 
 /** So little, in the units of the scores, lies between two words that may both have been meant. */
@@ -137,6 +138,8 @@ data class LoggedWord(
     val position: Int? = null,
     val undone: Boolean = false,
     @Transient val keyboard: LoggedKeyboard? = null,
+    /** How long the user usually took from press to press at the time, in milliseconds. */
+    val usualGap: Int? = null,
     /** Which of the keyboards in the file is [keyboard]. */
     internal val keyboardAt: Int = -1,
 ) {
@@ -184,6 +187,10 @@ data class LoggedWord(
         else -> "$typed → $result"
     }
 
+    /** How long it usually took from one press to the next, long pauses left out; null if that is not known. */
+    private fun gap(): Int? = taps.mapNotNull { it.at }.zipWithNext { a, b -> b - a }.filter { it in 1..900 }
+        .takeIf { it.isNotEmpty() && usualGap != null }?.sorted()?.let { it[it.size / 2] }
+
     /** The whole story, for reading and for passing on. */
     fun explain(): String = buildString {
         appendLine(
@@ -206,6 +213,11 @@ data class LoggedWord(
                 })
             }
         }
+        gap()?.let { gap ->
+            appendLine("Speed: $gap ms from press to press" + (usualGap?.let { usual ->
+                ", usually $usual" + if (gap < usual * 0.85) ", so more likely a common word" else if (gap > usual * 1.2) ", so more likely a rare word or as typed" else ""
+            } ?: ""))
+        }
         if (before.isNotBlank()) appendLine("Before it: “$before”")
         if (expected.isNotEmpty()) {
             val hit = expected.indexOfFirst { it.equals(result, ignoreCase = true) }
@@ -213,9 +225,10 @@ data class LoggedWord(
         }
         val judged = choices.filter { it.score != null }.sortedByDescending { it.score }
         if (judged.isNotEmpty()) {
-            appendLine("Scores, higher is better (fingers + sentence):")
+            val isSpeed = judged.any { abs(it.speed) >= 0.05f }
+            appendLine("Scores, higher is better (fingers + sentence${if (isSpeed) " + speed" else ""}):")
             for (choice in judged.take(SHOWN)) {
-                appendLine("  ${choice.word}: ${choice.score.tidy()} = ${choice.fingers.tidy()} + ${choice.sentence.tidy()}" + when {
+                appendLine("  ${choice.word}: ${choice.score.tidy()} = ${choice.fingers.tidy()} + ${choice.sentence.tidy()}${if (isSpeed) " + ${choice.speed.tidy()}" else ""}" + when {
                     choice.word != typed -> ""
                     choice.isUnknown || choice.fingers < 0f && outcome != Outcome.READ -> "  ← as typed, but in no dictionary"
                     else -> "  ← as typed"

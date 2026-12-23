@@ -473,6 +473,7 @@ class NlpManager(context: Context) {
 
     /** Puts into the [DecisionLog] how a word that was read came out, if the user keeps one. */
     internal fun logReading(end: LiveReader.Ending) {
+        reading.keepPace()
         if (!prefs.suggestion.decisionLog.get()) return
         val state = keyboardManager.activeState
         if (state.isIncognitoMode || state.keyVariation == KeyVariation.PASSWORD || editorInstance.activeInfo.isRawInputEditor) return
@@ -484,7 +485,8 @@ class NlpManager(context: Context) {
             appContext,
             entry.copy(
                 outcome = LoggedWord.Outcome.READ,
-                choices = end.candidates.map { LoggedChoice(it.text, -it.fingers, -it.surprise, isUnknown = it.index < 0) },
+                choices = end.candidates.map { LoggedChoice(it.text, -it.fingers, -it.surprise, isUnknown = it.index < 0, speed = -it.speed) },
+                usualGap = end.usualGap,
                 expected = end.expected,
                 keyboard = LoggedKeyboard.of(layout),
             ),
