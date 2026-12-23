@@ -208,6 +208,26 @@ class PressReaderEvalTest {
                     for (typist in typists) { short = true; run("  %-8s".format(typist.name), c, typist, useExact, seeds = 2) }
                 }
             }
+            "cases" -> {
+                // cases.tsv: the text before, what was pressed, and how far off each press was ("0:0.4 4:-0.2,0.1", down or right,down).
+                for (line in File(folder, "cases.tsv").readLines()) {
+                    val (context, keys, off) = line.split('\t')
+                    val offsets = off.split(' ').filter { ':' in it }.associate { part ->
+                        val (at, by) = part.split(':'); val d = by.split(',').map { it.toFloat() }
+                        at.toInt() to (if (d.size == 2) d[0] to d[1] else 0f to d[0])
+                    }
+                    val reader = PressReader(lexicon).apply { begin(expectation(context, Costs().trust, useExact), EvalKeyboard.layout) }
+                    val shown = keys.mapIndexed { i, char ->
+                        val (x, y) = EvalKeyboard.centres.getValue(char)
+                        val (dx, dy) = offsets[i] ?: (0f to 0f)
+                        reader.add(Press(char, x + dx, y + dy)); reader.shown()
+                    }
+                    val finished = reader.finished(8)
+                    wanted.computeIfAbsent(context) { ConcurrentHashMap.newKeySet() } += finished.map { it.text }
+                    report.appendLine("…${context.takeLast(40)} [$keys] while typing: ${shown.joinToString(" ")}  →  ${finished.first().text}")
+                    for (word in finished.take(6)) report.appendLine("      %-10s surprise %5.1f = fingers %4.1f + sentence %4.1f".format(word.text, word.surprise, word.fingers, word.surprise - word.fingers))
+                }
+            }
             "live" -> {
                 // The whole of LiveReader against the clock: letters keep coming while the model is still thinking.
                 val listed = words
