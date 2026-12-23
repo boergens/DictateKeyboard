@@ -80,9 +80,14 @@ internal class Lexicon private constructor(
 
         private fun code(char: Char): Int = if (char in 'a'..'z') char - 'a' + 1 else -1
 
-        /** [words] with their numbers from the dictionaries; a word of several languages counts as its commonest. */
+        /**
+         * [words] with their numbers from the dictionaries; a word of several languages counts as its commonest.
+         * Without those that have more than letters and apostrophes: to a text field `e-mail` is two words, and
+         * only the one at the cursor can be rewritten.
+         */
         fun of(words: Map<String, Int>): Lexicon {
             val entries = words.entries.mapNotNull { (word, freq) ->
+                if (word.any { !it.isLetter() && it != '\'' && it != '’' }) return@mapNotNull null
                 CandidatePool.plain(word).takeIf { it.isNotEmpty() }?.let { Triple(it, word, freq) }
             }.sortedWith(compareBy({ it.first }, { it.second }))
             return Lexicon(

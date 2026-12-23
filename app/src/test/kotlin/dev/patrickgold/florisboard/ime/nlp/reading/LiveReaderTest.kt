@@ -211,6 +211,15 @@ class LiveReaderTest {
     }
 
     @Test
+    fun `a word a text field takes for two is never made of one`() = desk { desk ->
+        desk.reader.vocabulary = Vocabulary.of((WORDS + "ti-me").associateWith { 200 }, emptySet(), WORDS + "ti-me", Array(3) { IntArray(WORDS.size + 1) { i -> i } })
+        desk.page.text = "x "
+        desk.type("time")
+        assertEquals("x time", desk.page.text)
+        assertTrue(desk.reader.finish()!!.candidates.none { '-' in it.text })
+    }
+
+    @Test
     fun `what no dictionary has stays as it was typed`() = desk { desk ->
         desk.page.text = "once upon a "
         desk.reader.arrive("once upon a"); advanceTimeBy(500)
