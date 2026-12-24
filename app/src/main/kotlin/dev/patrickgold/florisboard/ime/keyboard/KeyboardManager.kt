@@ -65,6 +65,7 @@ import dev.patrickgold.florisboard.ime.nlp.latin.DictFold
 import dev.patrickgold.florisboard.ime.nlp.llm.DecisionLog
 import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelClient
 import dev.patrickgold.florisboard.ime.nlp.reading.LiveReader
+import dev.patrickgold.florisboard.ime.nlp.recording.TypingRecorder
 import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
 import dev.patrickgold.florisboard.ime.nlp.latin.WordLearningGate
 import dev.patrickgold.florisboard.ime.nlp.math.MathSuggestionCandidate
@@ -744,6 +745,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         val word = editorInstance.activeContent.composingText
         val candidate = nlpManager.getAutoCommitCandidate(word)
         nlpManager.logDecision(word, candidate?.text?.toString() ?: word)
+        if (word.isNotBlank()) TypingRecorder.change("unread", word, candidate?.text?.toString() ?: word)
         if (candidate != null) {
             commitAutoCorrection(candidate)
             lastTypedWord = null
@@ -758,6 +760,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
     /** [endOfWord] for one that was read out of its presses while it was typed: most often it stands there already. */
     private fun endOfReadWord(end: LiveReader.Ending): SuggestionCandidate? {
         nlpManager.logReading(end)
+        TypingRecorder.word(end)
         val candidate = if (end.text == end.shown) null else WordSuggestionCandidate(text = end.text, confidence = 0.9)
         if (candidate != null) commitCandidate(candidate, byUser = false)
         if (end.text == end.typed) {
@@ -776,6 +779,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
     /** The word that ended last has been read differently after all, and no key has been pressed since. */
     private fun onWordImproved(typed: String, before: String, after: String) {
         DecisionLog.amend(appContext, typed, before, after)
+        TypingRecorder.change("improved", before, after)
         pendingAutoCorrection = if (after == typed) null else AutoCorrection(inserted = after, replaced = typed)
         lastWordCorrection = pendingAutoCorrection
         lastTypedWord = null
@@ -852,6 +856,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
             val picked = candidate.text.toString()
             val content = editorInstance.activeContent
             nlpManager.logDecision(content.composingText, picked, nlpManager.activeCandidates.indexOf(candidate) + 1)
+            TypingRecorder.change("picked", content.composingText, picked)
             val before = content.textBeforeSelection.removeSuffix(content.composingText).trimEnd()
             val previous = before.takeLastWhile { DictFold.isWordChar(it) || it == '\'' }
             if (previous.isNotEmpty()) {
@@ -891,6 +896,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         // sees it — swiping a word while searching used to drop it into the app's text field instead of
         // the search box. Route it to the query the same way a typed character goes.
         if (appendToActiveSearch(text)) return
+        TypingRecorder.change("glided", "", text)
         editorInstance.commitGesture(text)
     }
 
@@ -1143,6 +1149,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
             correction.replaced + boundary,
         )
         DecisionLog.markUndone(appContext, correction.replaced, correction.inserted)
+        TypingRecorder.change("undone", correction.inserted, correction.replaced)
         // The restored word is the user's own spelling again; nothing about the taps that produced it
         // still describes what is in the editor (issue #242).
         TouchTrace.reset()
@@ -2067,7 +2074,12 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         }
     }
 
-    override fun onInputKeyUp(data: KeyData) = activeState.batchEdit {
+    override fun onInputKeyUp(data: KeyData) {
+        handleInputKeyUp(data)
+        TypingRecorder.key(data.code, editorInstance.activeContent.textBeforeSelection)
+    }
+
+    private fun handleInputKeyUp(data: KeyData) = activeState.batchEdit {
         // Both undos last exactly one keystroke: anything but a plain backspace lets them go, and the
         // expansion and the correction re-arm themselves further down (issues #283, #295).
         nlpManager.reading.reader.settle()

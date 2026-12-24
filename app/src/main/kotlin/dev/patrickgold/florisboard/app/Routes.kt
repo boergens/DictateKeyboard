@@ -101,6 +101,7 @@ import dev.patrickgold.florisboard.app.settings.theme.ThemeManagerScreenAction
 import dev.patrickgold.florisboard.app.settings.theme.ThemeScreen
 import dev.patrickgold.florisboard.app.settings.typing.DecisionLogScreen
 import dev.patrickgold.florisboard.app.settings.typing.LanguageModelBenchmarkScreen
+import dev.patrickgold.florisboard.app.settings.typing.TypingRecordingScreen
 import dev.patrickgold.florisboard.app.settings.typing.TypingScreen
 import dev.patrickgold.florisboard.app.setup.SetupScreen
 import kotlinx.serialization.SerialName
@@ -274,6 +275,10 @@ object Routes {
         @Serializable
         @Deeplink("settings/typing/decision-log")
         object DecisionLog
+
+        @Serializable
+        @Deeplink("settings/typing/recording")
+        object TypingRecording
 
         @Serializable
         @Deeplink("settings/dictionary")
@@ -466,6 +471,7 @@ object Routes {
             composableWithDeepLink(Settings.Typing::class) { TypingScreen() }
             composableWithDeepLink(Settings.LanguageModelBenchmark::class) { LanguageModelBenchmarkScreen() }
             composableWithDeepLink(Settings.DecisionLog::class) { DecisionLogScreen() }
+            composableWithDeepLink(Settings.TypingRecording::class) { TypingRecordingScreen() }
 
             composableWithDeepLink(Settings.Dictionary::class) { DictionaryScreen() }
             composableWithDeepLink(Settings.LearnedWords::class) { LearnedWordsScreen() }

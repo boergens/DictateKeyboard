@@ -279,6 +279,12 @@ fun TypingScreen() = FlorisScreen {
                 summary = stringRes(R.string.decision_log__entry_summary),
                 onClick = { navController.navigate(Routes.Settings.DecisionLog) },
             )
+            val isRecording by prefs.suggestion.recordTyping.collectAsState()
+            Preference(
+                title = stringRes(R.string.typing_recording__title),
+                summary = stringRes(if (isRecording) R.string.typing_recording__is_on else R.string.typing_recording__is_off),
+                onClick = { navController.navigate(Routes.Settings.TypingRecording) },
+            )
         }
     }
 }

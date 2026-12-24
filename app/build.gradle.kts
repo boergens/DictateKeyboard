@@ -96,6 +96,8 @@ configure<ApplicationExtension> {
         }
 
         buildConfigField("String", "BUILD_COMMIT_HASH", "\"${getGitCommitHash().get()}\"")
+        // Whether everything that is typed is kept from the start. Only ever for a build one makes for oneself.
+        buildConfigField("boolean", "RECORDS_TYPING", (providers.gradleProperty("projectRecording").orNull == "true").toString())
 
         sourceSets {
             maybeCreate("main").apply {

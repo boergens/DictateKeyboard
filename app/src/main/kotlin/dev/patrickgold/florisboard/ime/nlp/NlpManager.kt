@@ -48,6 +48,7 @@ import dev.patrickgold.florisboard.ime.nlp.llm.LoggedTap
 import dev.patrickgold.florisboard.ime.nlp.llm.LoggedWord
 import dev.patrickgold.florisboard.ime.nlp.reading.LiveReader
 import dev.patrickgold.florisboard.ime.nlp.reading.ReadingAssistant
+import dev.patrickgold.florisboard.ime.nlp.recording.TypingRecorder
 import dev.patrickgold.florisboard.ime.nlp.math.Calculator
 import dev.patrickgold.florisboard.ime.nlp.math.MathSuggestionCandidate
 import dev.patrickgold.florisboard.ime.text.key.KeyVariation
@@ -60,6 +61,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -442,6 +444,15 @@ class NlpManager(context: Context) {
             LanguageModelClient.state.collect { if (it is LanguageModelClient.State.Ready) prepareReading() }
         }
         subtypeManager.activeSubtypeFlow.collectLatestIn(scope) { prepareReading() }
+        TypingRecorder.start(context) {
+            val state = keyboardManager.activeState
+            state.isIncognitoMode || state.keyVariation == KeyVariation.PASSWORD || editorInstance.activeInfo.isRawInputEditor
+        }
+        scope.launch {
+            // Not before it is known whether the user has switched it off.
+            appContext.preferenceStoreLoaded.first { it }
+            prefs.suggestion.recordTyping.asFlow().collect { TypingRecorder.isOn = it }
+        }
     }
 
     /** New words may have come up since the last time. */

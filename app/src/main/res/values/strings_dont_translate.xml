@@ -67,6 +67,21 @@
     <string name="language_model__statistics" translatable="false">Since the app started: {judged} words judged in {judge_ms} ms each, {late} answers too late, {corrected} words corrected, {predicted} predictions in {predict_ms} ms each</string>
     <string name="live_reading__enabled" translatable="false">Reconsider the word at every press</string>
     <string name="live_reading__enabled_summary" translatable="false">Keeps every press as it was and always shows the likeliest word for all of them together, so letters may change while you type. A word is settled when you begin the next one.</string>
+    <string name="typing_recording__title" translatable="false">Raw recording</string>
+    <string name="typing_recording__is_on" translatable="false">On: everything you type is kept on this phone</string>
+    <string name="typing_recording__is_off" translatable="false">Off</string>
+    <string name="typing_recording__keep" translatable="false">Record everything I type</string>
+    <string name="typing_recording__keep_summary" translatable="false">Every touch with its place, size and time, where the keys were, and the text. It stays on this phone, inside this app, until you save a copy. Password fields, incognito mode and terminals are left out. Card numbers or codes in other fields are not. Uninstalling the app deletes it.</string>
+    <string name="typing_recording__summary" translatable="false">{days} days since {since}: {presses} touches, {size}</string>
+    <string name="typing_recording__empty" translatable="false">Nothing recorded yet.</string>
+    <string name="typing_recording__counting" translatable="false">Counting…</string>
+    <string name="typing_recording__problem" translatable="false">It cannot be written at the moment: {problem}</string>
+    <string name="typing_recording__save" translatable="false">Save a copy</string>
+    <string name="typing_recording__saved" translatable="false">Saved: {days} days, {presses} touches</string>
+    <string name="typing_recording__not_saved" translatable="false">It could not be saved: {problem}</string>
+    <string name="typing_recording__save_message" translatable="false">The file has every word you typed in this time, private messages included, and is not encrypted. Keep it where only you get at it.</string>
+    <string name="typing_recording__delete" translatable="false">Delete everything</string>
+    <string name="typing_recording__delete_message" translatable="false">This deletes the whole recording on this phone. It cannot be brought back.</string>
     <string name="decision_log__title" translatable="false">Decision log</string>
     <string name="decision_log__entry_summary" translatable="false">See how the last words came about</string>
     <string name="decision_log__keep" translatable="false">Keep a log</string>

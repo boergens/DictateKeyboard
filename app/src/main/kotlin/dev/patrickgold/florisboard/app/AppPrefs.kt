@@ -19,6 +19,7 @@ package dev.patrickgold.florisboard.app
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import dev.patrickgold.florisboard.BuildConfig
 import dev.patrickgold.florisboard.app.settings.theme.ColorPreferenceSerializer
 import dev.patrickgold.florisboard.app.settings.theme.DisplayKbdAfterDialogs
 import dev.patrickgold.florisboard.app.settings.theme.SnyggLevel
@@ -1818,6 +1819,12 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
         val typingPace = int(
             key = "suggestion__typing_pace",
             default = 0,
+        )
+        // Keeps everything that is typed, raw (TypingRecorder). Nobody's default but that of somebody who builds
+        // the app for themselves: -PprojectRecording=true.
+        val recordTyping = boolean(
+            key = "suggestion__record_typing",
+            default = BuildConfig.RECORDS_TYPING,
         )
         val languageModelChoice = enum(
             key = "suggestion__language_model_choice",

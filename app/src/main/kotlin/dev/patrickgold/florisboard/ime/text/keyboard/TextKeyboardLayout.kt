@@ -75,6 +75,7 @@ import dev.patrickgold.florisboard.ime.nlp.latin.KeyProximityInfo
 import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
 import dev.patrickgold.florisboard.ime.keyboard.KeyboardMode
 import dev.patrickgold.florisboard.ime.keyboard.SpaceBarMode
+import dev.patrickgold.florisboard.ime.nlp.recording.TypingRecorder
 import dev.patrickgold.florisboard.ime.popup.ExceptionsForKeyCodes
 import dev.patrickgold.florisboard.ime.popup.PopupUiController
 import dev.patrickgold.florisboard.ime.popup.LONG_LABEL_MAX_LINES
@@ -533,6 +534,7 @@ private class TextKeyboardLayoutController(
 
     fun onTouchEventInternal(event: MotionEvent) {
         flogDebug { "event=$event" }
+        TypingRecorder.touch(event, { keyboard.keys() }, keyboard::getKeyForPos)
         swipeGestureDetector.onTouchEvent(event)
         if (isGlideEnabled && keyboard.mode == KeyboardMode.CHARACTERS) {
             val glidePointer = pointerMap.findById(0)
