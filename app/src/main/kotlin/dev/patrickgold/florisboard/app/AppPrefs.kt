@@ -1155,7 +1155,7 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
         )
         val historyData = custom(
             key = "emoji__history_data",
-            default = EmojiHistory.Empty,
+            default = EmojiHistory.Starter,
             serializer = EmojiHistory.Serializer,
         )
         val historyPinnedUpdateStrategy = enum(

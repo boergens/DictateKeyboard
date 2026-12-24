@@ -67,6 +67,29 @@ data class EmojiHistory(
     companion object {
         val Empty = EmojiHistory(emptyList(), emptyList())
 
+        /**
+         * What the recents hold before any emoji has been used, so that they are of use from the first
+         * day: the world's 90 most used emojis, the most used first — as many as the recents keep by
+         * default, so each emoji used from then on pushes out the least likely one that is left.
+         *
+         * The order is the Unicode Consortium's ranking for 2021, the latest on its page:
+         * https://home.unicode.org/emoji-frequency/
+         *
+         * It is only the preference's default. A history that was ever written, a cleared one included,
+         * takes its place for good.
+         */
+        val Starter = EmojiHistory(
+            pinned = emptyList(),
+            recent = (
+                "😂 ❤️ 🤣 👍 😭 🙏 😘 🥰 😍 😊 🎉 😁 💕 🥺 😅 " +
+                "🔥 ☺️ 🤦 ♥️ 🤷 🙄 😆 🤗 😉 🎂 🤔 👏 🙂 😳 🥳 " +
+                "😎 👌 💜 😔 💪 ✨ 💖 👀 😋 😏 😢 👉 💗 😩 💯 " +
+                "🌹 💞 🎈 💙 😃 😡 💐 😜 🙈 🤞 😄 🤤 🙌 🤪 ❣️ " +
+                "😀 💋 💀 👇 💔 😌 💓 🤩 🙃 😬 😱 😴 🤭 😐 🌞 " +
+                "😒 😇 🌸 😈 🎶 ✌️ 🎊 🥵 😞 💚 ☀️ 🖤 💰 😚 👑"
+            ).split(" ").map { Emoji(it, "", emptyList()) },
+        )
+
         @Suppress("ConstPropertyName")
         const val MaxSizeUnlimited: Int = 0
     }
