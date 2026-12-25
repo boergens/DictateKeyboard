@@ -31,6 +31,13 @@ class PressReaderEvalTest {
     @Serializable
     private data class Scored(val context: String, val lp: Map<String, Float>, val next: List<String> = emptyList())
 
+    /** One word as somebody typed it, [points] being x and y of every press in widths of a key, and [reader] what the keyboard read. */
+    @Serializable
+    private data class Exported(
+        val typist: String, val group: String, val sentence: Int, val word: Int, val seed: Int, val context: String, val truth: String,
+        val keys: String, val points: List<Float>, val reader: String,
+    )
+
     /** How somebody types. The shares are per letter. */
     data class Typist(val name: String, val scatter: Float, val missed: Double = 0.004, val doubled: Double = 0.003, val swapped: Double = 0.004,
         /** Whether the time between presses is known, and how much more of it a rare word takes, as a logarithm. */
@@ -214,6 +221,25 @@ class PressReaderEvalTest {
                 }
             }
             "spaces" -> spaces(folder!!, words, lexicon, report)
+            "export" -> {
+                // The same typing for something that is not written in Kotlin, tools/llm-eval/decode.cpp for one, with what the reader made of it.
+                val out = StringBuilder("{\"keys\":{${EvalKeyboard.centres.entries.joinToString(",") { "\"${it.key}\":[${it.value.first},${it.value.second}]" }}}}\n")
+                for (typist in typists) for ((number, line) in sentences.withIndex()) {
+                    val truths = line[1].split(' ')
+                    truths.forEachIndexed words@{ n, truth ->
+                        val clean = CandidatePool.plain(truth)
+                        if (clean.isEmpty() || clean.any { it !in EvalKeyboard.centres }) return@words
+                        val context = truths.take(n).joinToString(" ")
+                        for (seed in 0 until 3) {
+                            val typed = type(clean, typist, java.util.Random(number * 100_000L + n * 100 + seed))
+                            val reader = PressReader(lexicon).apply { begin(expectation(context, Costs().trust, useExact), EvalKeyboard.layout) }
+                            typed.presses.forEach(reader::add)
+                            out.append(Json.encodeToString(Exported(typist.name, line[0], number, n, seed, context, truth, typed.keys, typed.points.toList(), reader.finished(1).first().text))).append('\n')
+                        }
+                    }
+                }
+                File(folder, "typed.jsonl").writeText(out.toString())
+            }
             "speed-says" -> for ((what, isTimed, hesitation) in listOf(
                 Triple("nobody knows the speed", false, 0.0), Triple("it says nothing", true, 0.0), Triple("rare words take a little longer", true, 0.3), Triple("much longer", true, 0.6),
             )) {

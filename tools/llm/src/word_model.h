@@ -3,6 +3,7 @@
 // measured on a desk is what the phone does.
 #pragma once
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -59,6 +60,24 @@ public:
 
     // The most likely next words, best first. [paths] first pieces are followed for up to [steps] more.
     std::vector<std::string> predict(int count, int paths = 12, int steps = 6);
+
+    // What the fingers did for one word, as the model gets to see it: how likely each press was meant for each letter,
+    // as log-probabilities, and what else can go wrong. No dictionary is involved, and no language named.
+    struct Presses {
+        std::vector<std::array<float, 26>> letters;
+        std::vector<char> isAgain;   // whether the press hit the same key as the one before it
+        float missed = -8, missedDouble = -6, extra = -9, doubled = -6, swapped = -7;
+        float trust = 0.8f;          // how much of the model's own opinion counts
+    };
+
+    struct Decoded { std::string text; float total, fingers, model; std::vector<std::string> pieces; };
+
+    // Spells the words that explain the presses best, piece by piece: every piece of the model's vocabulary is held
+    // against the presses it would account for, and the most promising [beam] are followed. Best first. [runs] tells how
+    // often the model had to be run for it, the text itself not counted.
+    // While the word is still being typed ([isOver] false) it is what the presses may become: they only have to explain the
+    // beginning of a word, and the rest of it is foretold.
+    std::vector<Decoded> decode(const Presses & presses, int count, int beam = 12, int * runs = nullptr, bool isOver = true);
 
     int contextLength() const;
 
