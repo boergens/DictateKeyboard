@@ -83,8 +83,10 @@ class LanguageModelAssistant(private val context: Context) {
     /** The keyboard has opened on a field the model may help with, or on one it must not see ([allowed]). */
     fun onKeyboardShown(allowed: Boolean, languages: List<Locale>) {
         if (allowed && prefs.suggestion.enabled.get() && prefs.suggestion.languageModel.get()) {
-            val names = languages.map { it.getDisplayLanguage(Locale.ENGLISH) }.distinct()
-            LanguageModelClient.attach(context, LanguageModels.setups(context, prefs.suggestion.languageModelChoice.get(), names))
+            val hint = if (prefs.suggestion.readByModelAlone.get()) LanguageModels.hint(prefs.suggestion.writerNote.get()) else {
+                LanguageModels.hint(languages.map { it.getDisplayLanguage(Locale.ENGLISH) }.distinct())
+            }
+            LanguageModelClient.attach(context, LanguageModels.setups(context, prefs.suggestion.languageModelChoice.get(), hint))
         } else {
             onKeyboardHidden()
         }

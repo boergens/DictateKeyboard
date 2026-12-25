@@ -3,7 +3,8 @@
 // stdin:  first {"keys": {"q": [x, y], ...}}, where the keys are, then an object per line: {"text": what stands before the
 //         word, "keys": the letters hit, "points": [x, y, ...] in widths of a key, "open": whether more are to come}
 // stdout: a line for each: {"words": [[word, total, fingers, model, [pieces]], ...], "runs": how often the model was run}
-// usage:  decode <model.gguf> <gpu: 0 or 1> <hint> [beam] [trust] [name=value ...], the costs of PressReader.kt
+//         what may stand in front of the text for good is in "before"
+// usage:  decode <model.gguf> <gpu: 0 or 1> <hint> [beam] [trust] [cost of a capital nobody typed]
 #include "json.hpp"
 #include "llama.h"
 #include "word_model.h"
@@ -25,6 +26,7 @@ int main(int argc, char ** argv) {
     const int beam = argc > 4 ? std::atoi(argv[4]) : 12;
     WordModel::Presses costs;
     if (argc > 5) costs.trust = (float) std::atof(argv[5]);
+    if (argc > 6) costs.capital = (float) std::atof(argv[6]);
     float scatter = 0.07f, change = -1, letter = -10;
     WordModel model(params);
     std::string line;
@@ -50,14 +52,15 @@ int main(int argc, char ** argv) {
             presses.isAgain.push_back(i > 0 && typed[i] == typed[i - 1]);
         }
         const double t0 = now();
-        model.setContext(in["text"]);
+        model.setContext(in.value("before", ""), in["text"]);
         const double t1 = now();
         int ran = 0;
         const auto words = model.decode(presses, 6, beam, &ran, !in.value("open", false));
-        reading += t1 - t0; decoding += now() - t1; runs += ran;
+        const double t2 = now();
+        reading += t1 - t0; decoding += t2 - t1; runs += ran;
         json out = json::array();
-        for (const auto & w : words) out.push_back({ w.text, w.total, w.fingers, w.model, w.pieces });
-        std::cout << json{{"words", out}, {"runs", ran}}.dump(-1, ' ', false, json::error_handler_t::replace) << "\n";
+        for (const auto & w : words) out.push_back({ w.text, w.total, w.fingers, w.model, w.pieces, w.begun });
+        std::cout << json{{"words", out}, {"runs", ran}, {"ms", t2 - t1}}.dump(-1, ' ', false, json::error_handler_t::replace) << "\n";
     }
     std::cerr << lines << " words; ms each: reading " << reading / lines << ", decoding " << decoding / lines << " in " << (double) runs / lines << " runs\n";
 }

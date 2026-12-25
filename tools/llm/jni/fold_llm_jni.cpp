@@ -252,6 +252,45 @@ JNI(jfloatArray, score)(JNIEnv * env, jclass, jlong handle, jobjectArray words) 
     });
 }
 
+// The text before the cursor, with [before] in front of it, which stays while the text changes.
+JNI(void, setConversation)(JNIEnv * env, jclass, jlong handle, jbyteArray before, jbyteArray text) {
+    guarded<int>(env, 0, [&] { model(handle).setContext(fromBytes(env, before), fromBytes(env, text)); return 0; });
+}
+
+// The words that explain the presses best (WordModel::decode). [letters] holds 26 log-probabilities for every press.
+// First comes how often the model was run, then a line for every word, best first: the word, as much of it as was
+// pressed, its score, the parts of the fingers and of the model in it, and its pieces, all with tabs between them.
+JNI(jobjectArray, decode)(JNIEnv * env, jclass, jlong handle, jfloatArray letters, jbooleanArray again, jboolean isOver, jint count, jint beam) {
+    return guarded<jobjectArray>(env, nullptr, [&] {
+        WordModel::Presses presses;
+        std::vector<float> flat(env->GetArrayLength(letters));
+        env->GetFloatArrayRegion(letters, 0, (jsize) flat.size(), flat.data());
+        std::vector<jboolean> repeats(env->GetArrayLength(again));
+        env->GetBooleanArrayRegion(again, 0, (jsize) repeats.size(), repeats.data());
+        if (flat.size() != 26 * repeats.size()) throw std::runtime_error("26 letters per press");
+        presses.letters.resize(repeats.size());
+        for (size_t i = 0; i < flat.size(); i++) presses.letters[i / 26][i % 26] = flat[i];
+        presses.isAgain.assign(repeats.begin(), repeats.end());
+        int runs = 0;
+        const auto words = model(handle).decode(presses, count, beam, &runs, isOver);
+        jobjectArray out = env->NewObjectArray(static_cast<jsize>(words.size() + 1), env->FindClass("[B"), nullptr);
+        const auto put = [&](size_t i, const std::string & text) {
+            jbyteArray line = toBytes(env, text);
+            env->SetObjectArrayElement(out, static_cast<jsize>(i), line);
+            env->DeleteLocalRef(line);
+        };
+        if (out == nullptr) return out;
+        put(0, std::to_string(runs));
+        for (size_t i = 0; i < words.size(); i++) {
+            std::string line = words[i].text + "\t" + words[i].begun + "\t" + std::to_string(words[i].total) + "\t"
+                + std::to_string(words[i].fingers) + "\t" + std::to_string(words[i].model);
+            for (const std::string & piece : words[i].pieces) line += "\t" + piece;
+            put(i + 1, line);
+        }
+        return out;
+    });
+}
+
 JNI(jobjectArray, predict)(JNIEnv * env, jclass, jlong handle, jint count, jint paths, jint steps) {
     return guarded<jobjectArray>(env, nullptr, [&] {
         const std::vector<std::string> words = model(handle).predict(count, paths, steps);

@@ -44,8 +44,12 @@ class LanguageModelService : Service() {
                         LanguageModelProtocol.VOCABULARY -> vocabulary(msg.data)
                         LanguageModelProtocol.EXPECT -> if (!hasMessages(LanguageModelProtocol.EXPECT)) expect(msg.data, reply)
                         LanguageModelProtocol.SCORE -> if (!hasMessages(LanguageModelProtocol.SCORE)) score(msg.data, reply)
+                        // Whoever has pressed another key does not want to know about the word without it. The question
+                        // about a word that has ended is the last one about it, and is always answered.
+                        LanguageModelProtocol.FORESEE -> if (!hasMessages(LanguageModelProtocol.FORESEE) && !hasMessages(LanguageModelProtocol.DECODE)) decode(msg.data, reply, isOver = false)
+                        LanguageModelProtocol.DECODE -> decode(msg.data, reply, isOver = true)
                         LanguageModelProtocol.PREDICT ->
-                            if (!hasMessages(LanguageModelProtocol.PREDICT) && !hasMessages(LanguageModelProtocol.JUDGE)) {
+                            if (listOf(LanguageModelProtocol.PREDICT, LanguageModelProtocol.JUDGE, LanguageModelProtocol.FORESEE, LanguageModelProtocol.DECODE).none(::hasMessages)) {
                                 predict(msg.data, reply)
                             }
                     }
@@ -141,8 +145,22 @@ class LanguageModelService : Service() {
         reply.putFloatArray(LanguageModelProtocol.KEY_SCORES, LanguageModelNative.score(model, Array(words.size) { words[it].toByteArray() }))
     }
 
+    private fun setConversation(data: Bundle) = LanguageModelNative.setConversation(
+        model, data.getString(LanguageModelProtocol.KEY_BEFORE).orEmpty().toByteArray(), data.getString(LanguageModelProtocol.KEY_CONTEXT).orEmpty().toByteArray(),
+    )
+
+    private fun decode(data: Bundle, reply: Bundle, isOver: Boolean) {
+        setConversation(data)
+        val lines = LanguageModelNative.decode(
+            model, data.getFloatArray(LanguageModelProtocol.KEY_LETTERS)!!, data.getBooleanArray(LanguageModelProtocol.KEY_AGAIN)!!,
+            isOver, WORDS, if (isOver) BEAM_AT_THE_END else BEAM,
+        ).map { it.toString(Charsets.UTF_8) }
+        reply.putInt(LanguageModelProtocol.KEY_RUNS, lines[0].toInt())
+        reply.putStringArray(LanguageModelProtocol.KEY_WORDS, lines.drop(1).toTypedArray())
+    }
+
     private fun predict(data: Bundle, reply: Bundle) {
-        LanguageModelNative.setContext(model, data.getString(LanguageModelProtocol.KEY_CONTEXT).orEmpty().toByteArray())
+        setConversation(data)
         val words = LanguageModelNative.predict(model, data.getInt(LanguageModelProtocol.KEY_COUNT), PATHS, STEPS)
         reply.putStringArray(LanguageModelProtocol.KEY_WORDS, Array(words.size) { words[it].toString(Charsets.UTF_8) })
     }
@@ -155,6 +173,11 @@ class LanguageModelService : Service() {
         const val POWER_MODE = "balanced"
         const val PATHS = 6
         const val STEPS = 3
+
+        /** So many words come back, and so many beginnings are followed on the way to them. */
+        const val WORDS = 6
+        const val BEAM = 8
+        const val BEAM_AT_THE_END = 12
     }
 }
 
@@ -166,6 +189,8 @@ internal object LanguageModelProtocol {
     const val VOCABULARY = 4
     const val EXPECT = 5
     const val SCORE = 6
+    const val FORESEE = 7
+    const val DECODE = 8
 
     const val KEY_PATH = "path"
     const val KEY_PROCESSOR = "processor"
@@ -177,6 +202,12 @@ internal object LanguageModelProtocol {
     const val KEY_EXPECTED = "expected"
 
     const val KEY_CONTEXT = "context"
+
+    /** What stands in front of the context and stays there: earlier messages. */
+    const val KEY_BEFORE = "before"
+    const val KEY_LETTERS = "letters"
+    const val KEY_AGAIN = "again"
+    const val KEY_RUNS = "runs"
     const val KEY_WORDS = "words"
     const val KEY_EVIDENCE = "evidence"
     const val KEY_WEIGHT = "weight"

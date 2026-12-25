@@ -20,6 +20,12 @@ object LanguageModels {
         else -> "Chat between friends who mix ${languages.dropLast(1).joinToString(", ")} and ${languages.last()}:\n"
     }
 
+    /** The same for a model that reads by itself: it finds out about the languages, and is told what the user wrote about themselves in [note]. */
+    fun hint(note: String): String =
+        (if (note.isBlank()) "" else "About the writer: ${note.trim().replace('\n', ' ').take(MOST_ABOUT_WRITER)}\n") + hint(emptyList())
+
+    const val MOST_ABOUT_WRITER = 500
+
     /** The one everything was measured with. */
     val HINT = hint(listOf("English", "German", "Spanish"))
 
@@ -50,10 +56,12 @@ object LanguageModels {
      * What to try, in this order, for [choice]. Gemma guesses the next word much better but wants the Hexagon
      * to be quick enough, so without one it only comes into question when there is nothing else.
      */
-    fun setups(context: Context, choice: LanguageModelChoice, languages: List<String>): List<LanguageModelClient.Setup> {
+    fun setups(context: Context, choice: LanguageModelChoice, languages: List<String>): List<LanguageModelClient.Setup> = setups(context, choice, hint(languages))
+
+    fun setups(context: Context, choice: LanguageModelChoice, hint: String): List<LanguageModelClient.Setup> {
         val hexagon = hasHexagon(context)
         fun setup(spec: LocalModelSpec, processor: Processor) =
-            LanguageModelClient.Setup(spec.displayName, file(context, spec).path, processor, hint(languages))
+            LanguageModelClient.Setup(spec.displayName, file(context, spec).path, processor, hint)
                 .takeIf { isInstalled(context, spec) && (processor != Processor.NPU || hexagon) }
         return when (choice) {
             LanguageModelChoice.AUTOMATIC ->

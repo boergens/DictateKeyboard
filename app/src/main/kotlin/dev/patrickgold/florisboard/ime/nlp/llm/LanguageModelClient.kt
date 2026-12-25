@@ -77,7 +77,7 @@ object LanguageModelClient {
                     return
                 }
                 val millis = msg.data.getLong(LanguageModelProtocol.KEY_MILLIS)
-                if (msg.data.containsKey(LanguageModelProtocol.KEY_SCORES)) {
+                if (msg.data.containsKey(LanguageModelProtocol.KEY_SCORES) || msg.data.containsKey(LanguageModelProtocol.KEY_RUNS)) {
                     _statistics.update { it.copy(judged = it.judged + 1, judgeMillis = it.judgeMillis + millis) }
                 } else if (msg.data.containsKey(LanguageModelProtocol.KEY_WORDS) || msg.data.containsKey(LanguageModelProtocol.KEY_EXPECTED)) {
                     _statistics.update { it.copy(predicted = it.predicted + 1, predictMillis = it.predictMillis + millis) }
@@ -139,8 +139,24 @@ object LanguageModelClient {
         )
     }
 
-    suspend fun predict(context: String, count: Int): List<String> =
+    /**
+     * What the presses mean behind [context], or, unless the word [isOver], what they may become ([LanguageModelNative.decode]).
+     * [before] is what was written earlier. Null when there is no model, or when somebody has asked about more presses since.
+     */
+    suspend fun decode(before: String, context: String, letters: FloatArray, again: BooleanArray, isOver: Boolean): Decoded.Answer? =
+        ask(if (isOver) LanguageModelProtocol.DECODE else LanguageModelProtocol.FORESEE) {
+            putString(LanguageModelProtocol.KEY_BEFORE, before)
+            putString(LanguageModelProtocol.KEY_CONTEXT, context)
+            putFloatArray(LanguageModelProtocol.KEY_LETTERS, letters)
+            putBooleanArray(LanguageModelProtocol.KEY_AGAIN, again)
+        }.await()?.let { answer ->
+            val lines = answer.getStringArray(LanguageModelProtocol.KEY_WORDS) ?: return@let null
+            Decoded.Answer(lines.mapNotNull(Decoded::of), answer.getInt(LanguageModelProtocol.KEY_RUNS), answer.getLong(LanguageModelProtocol.KEY_MILLIS))
+        }
+
+    suspend fun predict(context: String, count: Int, before: String = ""): List<String> =
         ask(LanguageModelProtocol.PREDICT) {
+            putString(LanguageModelProtocol.KEY_BEFORE, before)
             putString(LanguageModelProtocol.KEY_CONTEXT, context)
             putInt(LanguageModelProtocol.KEY_COUNT, count)
         }.await()?.getStringArray(LanguageModelProtocol.KEY_WORDS)?.toList().orEmpty()

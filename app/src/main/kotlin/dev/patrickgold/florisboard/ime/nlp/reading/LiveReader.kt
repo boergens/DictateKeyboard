@@ -23,7 +23,7 @@ internal class LiveReader(
     private val scope: CoroutineScope,
     private val background: CoroutineDispatcher,
     private val costs: Costs = Costs(),
-) {
+) : WordReader {
     /** The text field, as far as the word at the cursor goes. */
     interface Editor {
         /** The word that is being typed, up to the cursor; empty between words. */
@@ -54,7 +54,7 @@ internal class LiveReader(
     var pace = Pace()
 
     /** Tells whoever shows suggestions that there are other ones. */
-    var onChange: () -> Unit = {}
+    override var onChange: () -> Unit = {}
 
     /** The words there are. None can be read without. */
     var vocabulary: Vocabulary? = null
@@ -137,14 +137,14 @@ internal class LiveReader(
     private var isAsking = false
 
     /** What the keys said, letter by letter, of the word that is standing at the cursor; null if it is not read here. */
-    val typed: String? get() = current()?.reader?.typed
+    override val typed: String? get() = current()?.reader?.typed
 
     private fun current(): Session? = session?.takeIf { it.shown == editor.word }
 
     // --- Between words ---------------------------------------------------------------------------------
 
     /** The cursor stands behind [context], and a word may begin there. */
-    fun arrive(context: String) {
+    override fun arrive(context: String) {
         // Nothing new, unless the model was not there yet when it was asked.
         if (vocabulary == null || place?.let { it.context == context && (it.isAsked || it.expected != null) } == true) return
         val here = Place(context)
@@ -173,8 +173,8 @@ internal class LiveReader(
      * milliseconds, 0 if that is not known. [context] is the text in front of the word if a new one may begin here,
      * null if not. False if this is not a word to be read, and the letter is to be written as it is.
      */
-    fun press(
-        char: Char, x: Float, y: Float, layout: KeyProximityInfo.Layout, context: String?, at: Long = 0L, contact: TouchTrace.Contact? = null,
+    override fun press(
+        char: Char, x: Float, y: Float, layout: KeyProximityInfo.Layout, context: String?, at: Long, contact: TouchTrace.Contact?,
     ): Boolean {
         settle()
         keys = layout
@@ -220,7 +220,7 @@ internal class LiveReader(
     }
 
     /** Takes the last press back, or more; returns how many. 0 if there is none here, and the text is to be deleted as it is. */
-    fun takeBack(): Int {
+    override fun takeBack(): Int {
         settle()
         val word = current() ?: return 0
         val length = word.reader.length
@@ -247,19 +247,19 @@ internal class LiveReader(
     }
 
     /** The user has taken a correction of [word] back: it is what they mean when the keys say so. */
-    fun trust(word: String) { trusted += word.lowercase() }
+    override fun trust(word: String) { trusted += word.lowercase() }
 
     private val trusted = HashSet<String>()
 
     /** The word is not to be read any further: it has been replaced, or goes on with something that is no letter. */
-    fun letGo() {
+    override fun letGo() {
         session = null
         last = null
         settle()
     }
 
     /** For a digit or another character that belongs to the word: this is no word but a name or an address, so it gets its own letters back. */
-    fun giveBack() {
+    override fun giveBack() {
         current()?.let { if (it.shown != it.reader.typed) editor.rewrite(it.reader.typed) }
         letGo()
     }
@@ -274,10 +274,14 @@ internal class LiveReader(
         /** How long this user usually takes from press to press, in milliseconds. */
         val usualGap: Int,
         val presses: List<Press>,
+        /** Whether the last word on it is still to come, in [WordReader.onSettled]. */
+        val isOpen: Boolean = false,
+        /** The text in front of the word, for when it is no longer the last one; null if it is. */
+        val context: String? = null,
     )
 
     /** The word at the cursor ends here, by the press [space] if it was the space bar; null if it is not read here. */
-    fun finish(space: Press? = null): Ending? {
+    override fun finish(space: Press?): Ending? {
         settle()
         last = null
         val word = current() ?: return null
@@ -318,7 +322,7 @@ internal class LiveReader(
     }
 
     /** Called when the last word has been improved after its end, with what it was and what it is. */
-    var onImproved: (typed: String, before: String, after: String) -> Unit = { _, _, _ -> }
+    override var onImproved: (typed: String, before: String, after: String) -> Unit = { _, _, _ -> }
 
     private fun improve(word: Finished) {
         val first = word.session.reader.finished(1).first()
@@ -334,7 +338,9 @@ internal class LiveReader(
     }
 
     /** The next key is pressed: the last word stays as it is. */
-    fun settle() { finished = null }
+    override fun settle() { finished = null }
+
+    override var onSettled: (Ending) -> Unit = {}
 
     // --- What the model is asked -----------------------------------------------------------------------
 
@@ -381,7 +387,7 @@ internal class LiveReader(
     // --- What to offer ---------------------------------------------------------------------------------
 
     /** Words to choose from, the likeliest first: for the word being typed, or for the next one. */
-    fun offers(count: Int): List<String> {
+    override fun offers(count: Int): List<String> {
         val word = current()
         if (word != null) {
             val words = (word.reader.finished(count) + word.reader.likely(count)).sortedBy { it.surprise }.map { it.text }.distinct()

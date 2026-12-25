@@ -1815,6 +1815,22 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
             key = "suggestion__live_reading",
             default = true,
         )
+        // The model reads the words by itself, out of the presses, without a dictionary (ModelReader). As it has to be asked
+        // at every press, it takes a phone that runs it fast: -PprojectModelAlone=true makes it the default.
+        val readByModelAlone = boolean(
+            key = "suggestion__read_by_model_alone",
+            default = BuildConfig.MODEL_ALONE,
+        )
+        // What was written lately in the same app stands in front of the text for the model (Conversations).
+        val rememberConversation = boolean(
+            key = "suggestion__remember_conversation",
+            default = true,
+        )
+        // What the user wants the model to know about how they write, in their own words.
+        val writerNote = string(
+            key = "suggestion__writer_note",
+            default = "",
+        )
         // How long the user takes from one press to the next within a word, in milliseconds; 0 until it is known.
         val typingPace = int(
             key = "suggestion__typing_pace",

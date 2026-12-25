@@ -7,6 +7,7 @@ import android.util.Log
 import android.view.MotionEvent
 import dev.patrickgold.florisboard.BuildConfig
 import dev.patrickgold.florisboard.ime.editor.FlorisEditorInfo
+import dev.patrickgold.florisboard.ime.nlp.llm.Decoded
 import dev.patrickgold.florisboard.ime.nlp.reading.LiveReader
 import dev.patrickgold.florisboard.ime.text.keyboard.TextKey
 import java.io.ByteArrayOutputStream
@@ -238,6 +239,29 @@ object TypingRecorder {
         }
     }
 
+    /** The model is asked what the first [presses] of the word mean, or all of them when it [isOver]. */
+    internal fun asked(presses: Int, isOver: Boolean) {
+        if (!isPrivate()) record("ask") { put("presses", presses); put("over", if (isOver) 1 else 0) }
+    }
+
+    /** What came back to that, null if nothing did. */
+    internal fun answered(presses: Int, isOver: Boolean, answer: Decoded.Answer?) {
+        if (isPrivate()) return
+        record("answer") {
+            put("presses", presses); put("over", if (isOver) 1 else 0)
+            if (answer == null) return@record
+            put("runs", answer.runs); put("ms", answer.millis)
+            append(",\"words\":[")
+            answer.words.forEachIndexed { i, word ->
+                if (i > 0) append(',')
+                append('[').append(JsonPrimitive(word.text).toString()).append(',').append(JsonPrimitive(word.begun).toString())
+                for (value in floatArrayOf(word.score, word.fingers, word.sentence)) append(',').number(value)
+                append(",[").append(word.pieces.joinToString(",") { JsonPrimitive(it).toString() }).append("]]")
+            }
+            append(']')
+        }
+    }
+
     /** Something else has happened to a word: `unread`, `improved`, `undone`, `picked`, `glided`. */
     fun change(what: String, from: String, to: String) { if (!isPrivate()) record(what) { put("from", from); put("to", to) } }
 
@@ -316,6 +340,9 @@ down, move, up, cancel
 key     A key has done what it does; "text" is the end of the text before the cursor since then. -7 deletes.
 word    A word has ended. "typed" on the keys, "result" in the text; "presses": [x, y in widths of a key, haste, time];
         "choices": [word, surprise, what of it is due to the fingers, what to the speed]; "gap" the usual time between presses.
+ask     The language model is asked what so many "presses" of the word may mean, or do mean if it is "over".
+answer  What came back: "words": [word, as much of it as was pressed, score, what of it is due to the fingers and to the
+        sentence, [its pieces]]; "runs": how often the model was run for it, "ms": how long that took.
 unread  A word that was not read that way has ended: "from" what was typed "to" what became of it.
 improved, undone, picked, glided
         A word was changed after its end, a correction taken back, a word taken from the strip, or drawn.

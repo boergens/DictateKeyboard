@@ -94,6 +94,7 @@ echo "Building $version from $(git log -1 --format='%h %s')"
     -PprojectAbis=arm64-v8a \
     -PprojectHexagon=true \
     -PprojectRecording="$recording" \
+    -PprojectModelAlone=true \
     ${extra[@]+"${extra[@]}"} \
     -PprojectVersionCode=$((1000 + number)) \
     -PprojectVersionName="$version"

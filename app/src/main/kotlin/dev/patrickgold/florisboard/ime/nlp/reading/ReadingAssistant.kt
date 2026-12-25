@@ -9,8 +9,10 @@ import dev.patrickgold.florisboard.ime.nlp.latin.KeyProximityInfo
 import dev.patrickgold.florisboard.ime.nlp.latin.LatinLanguageProvider
 import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
 import dev.patrickgold.florisboard.ime.nlp.llm.ContextWindow
+import dev.patrickgold.florisboard.ime.nlp.llm.Decoded
 import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelClient
 import dev.patrickgold.florisboard.ime.nlp.llm.VocabularyFiles
+import dev.patrickgold.florisboard.ime.nlp.recording.TypingRecorder
 import dev.patrickgold.florisboard.ime.text.composing.Appender
 import dev.patrickgold.florisboard.subtypeManager
 import java.io.File
@@ -37,14 +39,35 @@ class ReadingAssistant(private val context: Context) {
     private var isPrepared = false
     private var preparing: Job? = null
 
-    internal val reader = LiveReader(
-        editor = object : LiveReader.Editor {
-            override val word: String get() = editorInstance.activeContent.composingText
-            override fun append(letter: String) { editorInstance.commitChar(letter) }
-            override fun rewrite(text: String) { editorInstance.rewriteWord(text) }
-            override fun join(words: String, text: String) = editorInstance.rewriteWords(words, text)
-            override fun replaceFinished(word: String, better: String) = editorInstance.rewriteFinishedWord(word, better)
+    private val editor = object : LiveReader.Editor {
+        override val word: String get() = editorInstance.activeContent.composingText
+        override fun append(letter: String) { editorInstance.commitChar(letter) }
+        override fun rewrite(text: String) { editorInstance.rewriteWord(text) }
+        override fun join(words: String, text: String) = editorInstance.rewriteWords(words, text)
+        override fun replaceFinished(word: String, better: String) = editorInstance.rewriteFinishedWord(word, better)
+    }
+
+    /** What was written before in the same app. */
+    private val conversations = Conversations()
+    private fun before(text: String): String =
+        if (prefs.suggestion.rememberConversation.get()) conversations.before(editorInstance.activeInfo.packageName, text) else ""
+
+    private val byModel = ModelReader(
+        editor = editor,
+        model = object : ModelReader.Model {
+            override suspend fun decode(context: String, presses: ModelReader.Evidence, isOver: Boolean): Decoded.Answer? {
+                TypingRecorder.asked(presses.count, isOver)
+                val answer = LanguageModelClient.decode(before(context), context, presses.letters, presses.again, isOver)
+                TypingRecorder.answered(presses.count, isOver, answer)
+                return answer
+            }
+            override suspend fun predict(context: String, count: Int) = LanguageModelClient.predict(context, count, before(context))
         },
+        scope = scope,
+    )
+
+    private val byDictionary = LiveReader(
+        editor = editor,
         model = object : LiveReader.Model {
             override suspend fun expect(context: String): LiveReader.Model.Expected? {
                 if (!isPrepared) return null
@@ -57,25 +80,46 @@ class ReadingAssistant(private val context: Context) {
         background = Dispatchers.Default,
     )
 
+    /** Whether the model reads by itself, without a dictionary. */
+    private val isAlone: Boolean get() = prefs.suggestion.readByModelAlone.get()
+
+    internal val reader: WordReader get() = if (isAlone) byModel else byDictionary
+
+    /** Sets something up for whichever reader is at work. */
+    internal fun onEach(what: WordReader.() -> Unit) { byModel.what(); byDictionary.what() }
+
     init {
         scope.launch {
             LanguageModelClient.state.collect { state -> if (state !is LanguageModelClient.State.Ready) isPrepared = false }
+        }
+        scope.launch {
+            editorInstance.activeContentFlow.collect { content ->
+                val app = editorInstance.activeInfo.packageName
+                if (app != null && TypingRecorder.mayRecord && prefs.suggestion.rememberConversation.get()) {
+                    conversations.see(app, content.textBeforeSelection)
+                } else {
+                    conversations.leave()
+                }
+            }
         }
     }
 
     /** The speed is remembered from one day to the next. To be called now and then. */
     fun keepPace() {
-        val usual = reader.pace.usualMillis
+        if (isAlone) return
+        val usual = byDictionary.pace.usualMillis
         val known = prefs.suggestion.typingPace.get()
         if (abs(usual - known) > known / 50) scope.launch { prefs.suggestion.typingPace.set(usual) }
     }
 
-    val isOn: Boolean get() = prefs.suggestion.liveReading.get() && prefs.suggestion.autoCorrect.get() && isPrepared
+    val isOn: Boolean get() = prefs.suggestion.liveReading.get() && prefs.suggestion.autoCorrect.get() && if (isAlone) LanguageModelClient.isReady else isPrepared
 
     /** Has the model look at the words of [provider], if it has not yet or if there are new ones. Takes its time. */
     fun prepare(provider: LatinLanguageProvider) {
         val setup = (LanguageModelClient.state.value as? LanguageModelClient.State.Ready)?.setup ?: return
         if (!prefs.suggestion.liveReading.get() || preparing?.isActive == true) return
+        // The model knows its words, and only has to read what stands there.
+        if (isAlone) return arrive(editorInstance.activeContent)
         preparing = scope.launch {
             try {
                 val words = withContext(Dispatchers.Default) { provider.allWords(subtypeManager.activeSubtype) }
@@ -83,11 +127,11 @@ class ReadingAssistant(private val context: Context) {
                 val name = withContext(Dispatchers.Default) { "${words.dictionary.size}-${words.dictionary.hashCode()}-${words.own.hashCode()}-${setup.name.hashCode()}" }
                 if (isPrepared && name == prepared) return@launch
                 val vocabulary = build(words, setup.name) ?: return@launch
-                if (prepared != name || reader.vocabulary == null) reader.vocabulary = vocabulary
+                if (prepared != name || byDictionary.vocabulary == null) byDictionary.vocabulary = vocabulary
                 prepared = name
                 if (!isPaceKnown) {
                     isPaceKnown = true
-                    reader.pace = Pace(prefs.suggestion.typingPace.get())
+                    byDictionary.pace = Pace(prefs.suggestion.typingPace.get())
                 }
                 isPrepared = true
                 arrive(editorInstance.activeContent)

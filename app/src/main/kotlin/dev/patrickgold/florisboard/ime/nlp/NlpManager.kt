@@ -437,7 +437,7 @@ class NlpManager(context: Context) {
     }
 
     /** Reads the words of the languages of the keyboard out of the presses while they are typed. */
-    val reading = ReadingAssistant(context).apply { reader.onChange = { publishOffers() } }
+    val reading = ReadingAssistant(context).apply { onEach { onChange = { publishOffers() }; onSettled = { end -> logReading(end); TypingRecorder.word(end) } } }
 
     init {
         scope.launch {
@@ -488,7 +488,7 @@ class NlpManager(context: Context) {
         if (!prefs.suggestion.decisionLog.get()) return
         val state = keyboardManager.activeState
         if (state.isIncognitoMode || state.keyVariation == KeyVariation.PASSWORD || editorInstance.activeInfo.isRawInputEditor) return
-        val before = editorInstance.activeContent.textBeforeSelection.removeSuffix(end.shown)
+        val before = end.context ?: editorInstance.activeContent.textBeforeSelection.removeSuffix(end.shown)
         val layout = KeyProximityInfo.snapshot()
         val points = FloatArray(end.presses.size * 2) { end.presses[it / 2].run { if (it % 2 == 0) x else y } }
         val taps = LoggedTap.of(end.typed, points, layout, end.presses.map { it.contact })
@@ -498,7 +498,7 @@ class NlpManager(context: Context) {
             entry.copy(
                 outcome = LoggedWord.Outcome.READ,
                 choices = end.candidates.map { LoggedChoice(it.text, -it.fingers, -it.surprise, isUnknown = it.index < 0, speed = -it.speed) },
-                usualGap = end.usualGap,
+                usualGap = end.usualGap.takeIf { it > 0 },
                 expected = end.expected,
                 keyboard = LoggedKeyboard.of(layout),
             ),

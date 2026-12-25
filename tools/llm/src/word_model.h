@@ -28,7 +28,11 @@ public:
     ~WordModel();
 
     // The text before the cursor. Cheap when it only grew since the last call.
-    void setContext(const std::string & text);
+    void setContext(const std::string & text) { setContext("", text); }
+
+    // The same with something in front of it that stays while the text changes, what was written before in the same
+    // conversation for one: after a change the model only goes back to where [before] ends.
+    void setContext(const std::string & before, const std::string & text);
 
     // For each word, the log-probability that it comes next *and ends there*. Without the second half
     // "the" would win over "then" merely for being its beginning.
@@ -68,9 +72,16 @@ public:
         std::vector<char> isAgain;   // whether the press hit the same key as the one before it
         float missed = -8, missedDouble = -6, extra = -9, doubled = -6, swapped = -7;
         float trust = 0.8f;          // how much of the model's own opinion counts
+        // A capital nobody typed. The first one costs nothing, German wants them; "PARTY" is only ever the model's idea.
+        float capital = 0, innerCapital = -5;
     };
 
-    struct Decoded { std::string text; float total, fingers, model; std::vector<std::string> pieces; };
+    struct Decoded {
+        std::string text;
+        float total, fingers, model;
+        std::vector<std::string> pieces;
+        std::string begun;           // as much of the text as the presses account for
+    };
 
     // Spells the words that explain the presses best, piece by piece: every piece of the model's vocabulary is held
     // against the presses it would account for, and the most promising [beam] are followed. Best first. [runs] tells how

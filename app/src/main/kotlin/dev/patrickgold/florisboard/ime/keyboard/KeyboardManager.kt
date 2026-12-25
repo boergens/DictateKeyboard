@@ -533,7 +533,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
                     updateFieldSuggestions(state)
                 }
             }
-            nlpManager.reading.reader.onImproved = ::onWordImproved
+            nlpManager.reading.onEach { onImproved = ::onWordImproved }
             editorInstance.activeContentFlow.collectIn(scope) { content ->
                 resetSuggestions(content)
                 pendingDevanagariBase.value = DevanagariBase.of(content.textBeforeSelection)
@@ -760,13 +760,16 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
 
     /** [endOfWord] for one that was read out of its presses while it was typed: most often it stands there already. */
     private fun endOfReadWord(end: LiveReader.Ending): SuggestionCandidate? {
-        nlpManager.logReading(end)
-        TypingRecorder.word(end)
+        if (!end.isOpen) {
+            nlpManager.logReading(end)
+            TypingRecorder.word(end)
+        }
         val candidate = if (end.text == end.shown) null else WordSuggestionCandidate(text = end.text, confidence = 0.9)
         if (candidate != null) commitCandidate(candidate, byUser = false)
         if (end.text == end.typed) {
             lastWordCorrection = null
-            offerFinishedWordForLearning()
+            // Nothing is learned from a word that may still turn out to be another.
+            if (!end.isOpen) offerFinishedWordForLearning()
         } else {
             LanguageModelClient.countCorrection()
             pendingAutoCorrection = AutoCorrection(inserted = end.text, replaced = end.typed)

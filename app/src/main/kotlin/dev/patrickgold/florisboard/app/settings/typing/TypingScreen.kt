@@ -16,7 +16,9 @@
 
 package dev.patrickgold.florisboard.app.settings.typing
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
@@ -26,27 +28,32 @@ import androidx.compose.material.icons.filled.FormatClear
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.SpaceBar
 import androidx.compose.material3.Card
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import dev.patrickgold.florisboard.R
-import dev.patrickgold.florisboard.app.settings.search.settingsSearchAnchor
+import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import dev.patrickgold.florisboard.app.LocalNavController
 import dev.patrickgold.florisboard.app.Routes
 import dev.patrickgold.florisboard.app.enumDisplayEntriesOf
+import dev.patrickgold.florisboard.app.settings.search.settingsSearchAnchor
 import dev.patrickgold.florisboard.ime.keyboard.DoubleSpaceAction
 import dev.patrickgold.florisboard.ime.keyboard.IncognitoMode
 import dev.patrickgold.florisboard.ime.nlp.SpellingLanguageMode
 import dev.patrickgold.florisboard.ime.nlp.latin.AutoCorrectStrength
 import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelChoice
 import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelClient
+import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModels
 import dev.patrickgold.florisboard.ime.nlp.llm.label
 import dev.patrickgold.florisboard.lib.compose.FlorisHyperlinkText
 import dev.patrickgold.florisboard.lib.compose.FlorisScreen
@@ -56,6 +63,8 @@ import dev.patrickgold.jetpref.datastore.ui.ListPreference
 import dev.patrickgold.jetpref.datastore.ui.Preference
 import dev.patrickgold.jetpref.datastore.ui.PreferenceGroup
 import dev.patrickgold.jetpref.datastore.ui.SwitchPreference
+import dev.patrickgold.jetpref.material.ui.JetPrefAlertDialog
+import kotlinx.coroutines.launch
 import org.florisboard.lib.android.AndroidVersion
 import org.florisboard.lib.compose.stringRes
 
@@ -255,6 +264,27 @@ fun TypingScreen() = FlorisScreen {
                 summary = stringRes(R.string.live_reading__enabled_summary),
                 enabledIf = { prefs.suggestion.enabled isEqualTo true && prefs.suggestion.languageModel isEqualTo true },
             )
+            SwitchPreference(
+                prefs.suggestion.readByModelAlone,
+                title = stringRes(R.string.model_alone__enabled),
+                summary = stringRes(R.string.model_alone__enabled_summary),
+                enabledIf = { prefs.suggestion.enabled isEqualTo true && prefs.suggestion.languageModel isEqualTo true && prefs.suggestion.liveReading isEqualTo true },
+            )
+            SwitchPreference(
+                prefs.suggestion.rememberConversation,
+                title = stringRes(R.string.conversation__enabled),
+                summary = stringRes(R.string.conversation__enabled_summary),
+                enabledIf = { prefs.suggestion.readByModelAlone isEqualTo true },
+            )
+            val note by prefs.suggestion.writerNote.collectAsState()
+            var asksForNote by remember { mutableStateOf(false) }
+            Preference(
+                title = stringRes(R.string.writer_note__title),
+                summary = note.ifBlank { stringRes(R.string.writer_note__summary) },
+                onClick = { asksForNote = true },
+                enabledIf = { prefs.suggestion.readByModelAlone isEqualTo true },
+            )
+            if (asksForNote) WriterNoteDialog(note) { asksForNote = false }
             ListPreference(
                 prefs.suggestion.languageModelChoice,
                 title = stringRes(R.string.language_model__choice),
@@ -284,6 +314,37 @@ fun TypingScreen() = FlorisScreen {
                 title = stringRes(R.string.typing_recording__title),
                 summary = stringRes(if (isRecording) R.string.typing_recording__is_on else R.string.typing_recording__is_off),
                 onClick = { navController.navigate(Routes.Settings.TypingRecording) },
+            )
+        }
+    }
+}
+
+/** What the language model is told about the way the user writes, in the user's own words. */
+@Composable
+private fun WriterNoteDialog(before: String, onClose: () -> Unit) {
+    val prefs by FlorisPreferenceStore
+    val scope = rememberCoroutineScope()
+    var note by remember { mutableStateOf(before) }
+    JetPrefAlertDialog(
+        title = stringRes(R.string.writer_note__title),
+        confirmLabel = stringRes(R.string.action__save),
+        onConfirm = {
+            scope.launch {
+                prefs.suggestion.writerNote.set(note.trim())
+                onClose()
+            }
+        },
+        dismissLabel = stringRes(R.string.action__cancel),
+        onDismiss = onClose,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringRes(R.string.writer_note__explanation))
+            OutlinedTextField(
+                modifier = Modifier.fillMaxWidth(),
+                value = note,
+                onValueChange = { note = it.take(LanguageModels.MOST_ABOUT_WRITER) },
+                placeholder = { Text(stringRes(R.string.writer_note__example)) },
+                minLines = 3,
             )
         }
     }

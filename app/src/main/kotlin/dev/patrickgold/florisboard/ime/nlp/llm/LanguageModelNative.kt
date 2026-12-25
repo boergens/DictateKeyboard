@@ -53,6 +53,19 @@ internal object LanguageModelNative {
     /** The log-probability of each word to come next and to end there. */
     @JvmStatic external fun score(model: Long, words: Array<ByteArray>): FloatArray
 
+    /** The text before the cursor, with [before] in front of it, which stays while the text changes. */
+    @JvmStatic external fun setConversation(model: Long, before: ByteArray, text: ByteArray)
+
+    /**
+     * The words that explain the presses best, spelled by the model alone. [letters] holds 26 numbers for every press, how
+     * likely it was meant for each letter, and [again] whether it hit the same key as the one before. While more presses
+     * are to come ([isOver] false) it is what they may become. First how often the model was run, then a line for each
+     * word: [Decoded.of] reads it.
+     */
+    @JvmStatic external fun decode(
+        model: Long, letters: FloatArray, again: BooleanArray, isOver: Boolean, count: Int, beam: Int,
+    ): Array<ByteArray>
+
     /** The most likely next words, best first, following [paths] beginnings for [steps] pieces each. */
     @JvmStatic external fun predict(model: Long, count: Int, paths: Int, steps: Int): Array<ByteArray>
 }
