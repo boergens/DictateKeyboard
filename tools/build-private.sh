@@ -8,9 +8,10 @@
 #
 # Usage:  tools/build-private.sh [--no-recording] [number]
 #
-# The number is by default one more than the highest among the APKs in the releases folder, public ones
-# included: the version code is 1000 more than it, for both kinds, and Android only installs an update
-# whose version code is not lower than the installed one.
+# The number is by default one more than that of the last private APK in the releases folder, and at least
+# 1000. The version code is 1000 more than it, for the public ones too, which are numbered by GitHub's runs
+# from 1. Android installs no update with a lower version code than what is there, so a phone with a
+# private build stays with those, and goes back to the public ones only by uninstalling the app first.
 #
 # RELEASES  where the APKs are                      (default: releases, next to this repository)
 # SIGNING   the folder with the keystore.properties (default: ~/.config/android-keyboard-signing)
@@ -19,6 +20,9 @@ set -euo pipefail
 
 # The key every APK of the fork is signed with. Android refuses an update signed with another one.
 CERT_SHA256="5bbdbd91fe30d8c8a23a36a7e28a876ac44d696ef519189cf9993ead6c7593fd"
+
+# Smaller numbers are the public builds'.
+FIRST=1000
 
 die() { echo "$*" >&2; exit 1; }
 
@@ -47,10 +51,11 @@ done
 
 if [ -z "$number" ]; then
     last=$(find "$releases" -maxdepth 1 -name 'keyboard-*.apk' |
-        sed -nE 's/.*-(fold|private)\.([0-9]+)(\..*)?\.apk$/\2/p' | sort -n | tail -1)
-    [ -n "$last" ] || die "No earlier APK in $releases to count on from. Give the number yourself."
-    number=$((last + 1))
+        sed -nE 's/.*-private\.([0-9]+)(\..*)?\.apk$/\1/p' | sort -n | tail -1)
+    [ -n "$last" ] || die "No earlier private APK in $releases to count on from. Give the number yourself."
+    number=$((last + 1 > FIRST ? last + 1 : FIRST))
 fi
+[ "$number" -ge "$FIRST" ] || die "$number is a number for a public build. Private ones begin at $FIRST."
 version="$(sed -n 's/^projectVersionName=//p' gradle.properties)-private.$number"
 apk="$releases/keyboard-$version.apk"
 [ ! -e "$apk" ] || die "$apk exists already."
