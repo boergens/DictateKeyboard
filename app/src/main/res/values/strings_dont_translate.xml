@@ -102,7 +102,7 @@
     <string name="decision_log__share" translatable="false">Share all shown</string>
     <string name="decision_log__clear" translatable="false">Clear</string>
     <string name="decision_log__share_title" translatable="false">This contains what you typed</string>
-    <string name="decision_log__share_message" translatable="false">{count} words, each with the text before it. Only share it with somebody who may read that.</string>
+    <string name="decision_log__share_message" translatable="false">{count} words, each with the text before it and where your finger came down. Only share it with somebody who may read that.</string>
     <string name="llm_benchmark__title" translatable="false">Download models and benchmark</string>
     <string name="llm_benchmark__intro" translatable="false">Measures how fast this phone can run the language models that may take over autocorrect and next-word prediction, and what that costs in heat and battery. It types prepared sentences; nothing you write is used.</string>
     <string name="llm_benchmark__entry_summary" translatable="false">Not running. It loads when the keyboard opens and a model is there.</string>

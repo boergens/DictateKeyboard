@@ -276,7 +276,7 @@ object TypingRecorder {
     }
 
     /** The place that res/xml/file_paths.xml opens to the app something is shared with. */
-    private fun excerpts(context: Context) = File(context.cacheDir, "typing-excerpt")
+    internal fun excerpts(context: Context) = File(context.cacheDir, "typing-excerpt")
 
     suspend fun delete(context: Context) = withContext(Dispatchers.IO) {
         guard.withLock {

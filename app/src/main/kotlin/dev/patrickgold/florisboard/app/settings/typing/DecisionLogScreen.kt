@@ -1,6 +1,5 @@
 package dev.patrickgold.florisboard.app.settings.typing
 
-import android.content.Intent
 import android.text.format.DateUtils
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,10 +31,12 @@ import dev.patrickgold.florisboard.R
 import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import dev.patrickgold.florisboard.clipboardManager
 import dev.patrickgold.florisboard.ime.nlp.llm.DecisionLog
+import dev.patrickgold.florisboard.ime.nlp.recording.TypingRecorder
 import dev.patrickgold.florisboard.lib.compose.FlorisScreen
 import dev.patrickgold.jetpref.datastore.model.collectAsState as collectPreference
 import dev.patrickgold.jetpref.material.ui.JetPrefAlertDialog
 import kotlinx.coroutines.launch
+import org.florisboard.lib.android.showLongToast
 import org.florisboard.lib.android.showShortToastSync
 import org.florisboard.lib.compose.FlorisOutlinedButton
 import org.florisboard.lib.compose.stringRes
@@ -59,7 +60,10 @@ fun DecisionLogScreen() = FlorisScreen {
     var askShare by remember { mutableStateOf(false) }
     val shown = if (onlyDoubts) words.filter { it.isInDoubt } else words
 
-    LaunchedEffect(Unit) { DecisionLog.load(context) }
+    LaunchedEffect(Unit) {
+        DecisionLog.load(context)
+        TypingRecorder.tidy(context)
+    }
 
     content {
         LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -114,7 +118,7 @@ fun DecisionLogScreen() = FlorisScreen {
                             }
                             FlorisOutlinedButton(
                                 onClick = {
-                                    clipboardManager.addNewPlaintext(word.headline() + "\n" + word.explain())
+                                    clipboardManager.addNewPlaintext(DecisionLog.report(listOf(word)))
                                     context.showShortToastSync(copied)
                                 },
                                 text = stringRes(R.string.decision_log__copy),
@@ -132,9 +136,14 @@ fun DecisionLogScreen() = FlorisScreen {
                 confirmLabel = stringRes(R.string.decision_log__share),
                 onConfirm = {
                     askShare = false
-                    val text = shown.joinToString("\n\n") { it.headline() + "\n" + it.explain() }
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-                    context.startActivity(Intent.createChooser(send, null))
+                    scope.launch {
+                        try {
+                            // A file, because so much is more than one app may hand to another as text.
+                            shareFile(context, DecisionLog.export(context, shown), "text/plain")
+                        } catch (e: Exception) {
+                            context.showLongToast(R.string.typing_recording__not_shared, "problem" to (e.message ?: e.toString()))
+                        }
+                    }
                 },
                 dismissLabel = stringRes(R.string.action__cancel),
                 onDismiss = { askShare = false },

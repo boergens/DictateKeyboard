@@ -194,6 +194,17 @@ class DecisionLogTest {
     }
 
     @Test
+    fun `what is shared can be read by people, and be typed again by whoever gets it`() {
+        val words = listOf(drawn, timr.copy(time = 1))
+        val report = DecisionLog.report(words)
+        for (word in words) assertTrue(word.headline() + "\n" + word.explain() in report, report)
+        val again = DecisionLog.decode(report.substringAfter(DecisionLog.DATA))
+        assertEquals(words, again)
+        assertEquals(drawn.taps.map { listOf(it.x, it.y, it.at?.toFloat()) }, again[0].taps.map { listOf(it.x, it.y, it.at?.toFloat()) })
+        assertTrue(again[0].taps.all { it.x != null } && again[0].keyboard != null)
+    }
+
+    @Test
     fun `a file from before there were pictures is still read`() {
         val old = """[{"time":5,"typed":"timr","result":"time","outcome":"CHANGED","taps":[{"key":"t","distance":0.1,"neighbour":"r","neighbourDistance":0.9}]}]"""
         val word = DecisionLog.decode(old).single()

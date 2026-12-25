@@ -1,7 +1,6 @@
 package dev.patrickgold.florisboard.app.settings.typing
 
 import android.content.Context
-import android.content.Intent
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,10 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.app.ShareCompat
-import androidx.core.content.FileProvider
 import dev.patrickgold.florisboard.R
-import dev.patrickgold.florisboard.app.settings.advanced.Backup
 import dev.patrickgold.florisboard.ime.nlp.recording.RecordingFiles
 import dev.patrickgold.florisboard.ime.nlp.recording.TypingRecorder
 import dev.patrickgold.florisboard.lib.compose.FlorisScreen
@@ -48,12 +44,7 @@ private suspend fun shareRecent(context: Context) {
             context.showLongToast(R.string.typing_recording__nothing_recent, "minutes" to RECENT_MINUTES)
             return
         }
-        val chooser = ShareCompat.IntentBuilder(context)
-            .setStream(FileProvider.getUriForFile(context, Backup.FILE_PROVIDER_AUTHORITY, file))
-            .setType("application/zip")
-            .createChooserIntent()
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        context.startActivity(chooser)
+        shareFile(context, file, "application/zip")
     } catch (e: Exception) {
         context.showLongToast(R.string.typing_recording__not_shared, "problem" to (e.message ?: e.toString()))
     }

@@ -4,7 +4,10 @@ import android.content.Context
 import dev.patrickgold.florisboard.ime.nlp.latin.DictFold
 import dev.patrickgold.florisboard.ime.nlp.latin.KeyProximityInfo
 import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
+import dev.patrickgold.florisboard.ime.nlp.recording.TypingRecorder
 import java.io.File
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -19,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.serialization.encodeToString
@@ -314,6 +318,26 @@ object DecisionLog {
         return file.words.map { it.copy(keyboard = file.keyboards.getOrNull(it.keyboardAt), keyboardAt = -1) }
     }
 
+    /**
+     * [words] for reading, and behind that all there is to know about them, for whoever wants to see them typed
+     * again: where and when every press came down, and where the keys were. [decode] reads what follows [DATA].
+     */
+    internal fun report(words: List<LoggedWord>): String =
+        words.joinToString("\n\n") { it.headline() + "\n" + it.explain() } + "\n\n" + DATA + encode(words)
+
+    internal const val DATA = "All of it, presses in widths of a key: "
+
+    /** A file with the [report] on [words], to be shared. */
+    suspend fun export(context: Context, words: List<LoggedWord>): File = withContext(Dispatchers.IO) {
+        val folder = TypingRecorder.excerpts(context).apply { mkdirs() }
+        exports(context).forEach { it.delete() }
+        val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm"))
+        File(folder, "$EXPORT$now.txt").apply { writeText(report(words)) }
+    }
+
+    private const val EXPORT = "decision-log-"
+    private fun exports(context: Context) = TypingRecorder.excerpts(context).listFiles { _, name -> name.startsWith(EXPORT) }.orEmpty()
+
     /** Brings back what was logged before the app was last closed. Does nothing after the first time. */
     @Synchronized
     fun load(context: Context) {
@@ -364,6 +388,7 @@ object DecisionLog {
 
     fun clear(context: Context) {
         _words.value = emptyList()
+        scope.launch { exports(context).forEach { it.delete() } }
         save(context, 0)
     }
 
