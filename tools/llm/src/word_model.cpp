@@ -111,7 +111,7 @@ constexpr int LONGEST = 40;      // presses in a word
 
 // How well the letters so far explain the first i presses, for every i, and what is needed to go on by a letter.
 struct Alignment {
-    std::array<float, LONGEST + 1> now, before;
+    std::array<float, LONGEST + 1> now, before;      // only as far as there are presses, the rest is never written
     int last = -1, lastButOne = -1;
     int letters = 0;
     float covered = -1e9f;       // how well some beginning of the letters explains all presses,
@@ -142,8 +142,9 @@ struct WordModel::Impl {
     std::vector<int> onwardAt;
 
     // What the model said about a beginning of a word, by its pieces: how likely it ends there, and every way to go on.
-    struct Known { float ending; std::vector<float> onward, hopes; };
+    struct Known { float ending; std::vector<float> onward, hopes; long usedAt = 0; };
     std::map<std::vector<llama_token>, Known> known;
+    long clock = 0;                      // counts the questions, to forget first what has not been needed for longest
     bool atStart = true;                 // nothing before the cursor, or a line break
     bool addsSpace = false;              // the tokenizer puts a space in front of whatever it is given
 
@@ -514,12 +515,12 @@ std::vector<WordModel::Decoded> WordModel::decode(const Presses & presses, int c
         return -AHEAD * std::min(behind, 6);
     };
 
-    // While the word is being typed: how well any word that goes on from here by at most [more] letters can explain the
-    // presses at the most. The presses there are no letters for are stray ones.
+    // How well any word that goes on from here by at most [more] letters can explain all presses at the most. The presses
+    // there are no letters for are stray ones.
     std::array<int, LONGEST + 1> againFrom {};
     for (int i = n; i-- > 0;) againFrom[i] = againFrom[i + 1] + (isAgain(i) ? 1 : 0);
     const auto reach = [&](const Alignment & a, int more) {
-        float best = a.covered;
+        float best = isOver ? NEVER : a.covered;
         for (int i = 0; i <= n; i++) {
             const int stray = std::max(0, n - i - more), again = std::min(stray, againFrom[i]);
             best = std::max(best, a.now[i] + again * presses.doubled + (stray - again) * presses.extra);
@@ -527,7 +528,10 @@ std::vector<WordModel::Decoded> WordModel::decode(const Presses & presses, int c
         return best;
     };
 
-    struct Path { std::vector<llama_token> tokens; std::string text; float model; Alignment at; float promise; float capitals; };
+    struct Path {
+        std::vector<llama_token> tokens; std::string text; float model; Alignment at; float promise; float capitals;
+        float word = NEVER;      // what it comes to as a word that explains all presses, but for how likely it is to end there
+    };
     const auto capitals = [&](const std::string & text, bool isBeginning) {
         float cost = 0;
         for (size_t i = 0; i < text.size(); i++) {
@@ -542,7 +546,8 @@ std::vector<WordModel::Decoded> WordModel::decode(const Presses & presses, int c
     float best = NEVER;
     int ran = 0;
     using Bests = std::priority_queue<float, std::vector<float>, std::greater<float>>;
-    Bests foretold;      // while the word is being typed, what the [count] best words so far come to
+    Bests words;         // what the [count] best words that explain all presses come to
+    const auto isAnother = [&](float word) { words.push(word); if ((int) words.size() > count) words.pop(); };
 
     const llama_pos start = (llama_pos) m.tokens.size();
     const auto keep = [&](const Path & p, float fingers, float model) {
@@ -555,8 +560,7 @@ std::vector<WordModel::Decoded> WordModel::decode(const Presses & presses, int c
         known = { p.text, total, fingers, model, {}, p.text };
         for (const llama_token t : p.tokens) known.pieces.push_back(m.pieces[t]);
         if (isOver) return;
-        foretold.push(total);
-        if ((int) foretold.size() > count) foretold.pop();
+        isAnother(total);
         // Where the letters end that the presses account for.
         size_t end = 0;
         std::string keys;
@@ -574,27 +578,32 @@ std::vector<WordModel::Decoded> WordModel::decode(const Presses & presses, int c
     const auto extend = [&](const Path & from, const Trie & trie, const auto & likely, const std::vector<float> & hopes, std::vector<Path> & out, Bests & bests) {
         // Not worth following either: what is so far behind the best word there is that it will not catch up.
         const auto bar = [&] { return std::max((int) bests.size() < beam ? NEVER : bests.top(), best - BEHIND); };
-        // A word that explains all presses is an answer as it is, and needs no run of the model. So it does not have to be
-        // among the [beam] best, where it would lose to beginnings of which everything is still hoped for.
-        const auto wordBar = [&] { return isOver ? -NEVER : std::max((int) foretold.size() < count ? NEVER : foretold.top(), best - BEHIND); };
+        // A word that explains all presses does not have to be among the [beam] best, where it would lose to beginnings of
+        // which everything is still hoped for. While the word is being typed it is an answer as it is, and needs no run of
+        // the model. When it is over that is still to tell how likely it ends there, which makes nothing better.
+        const auto wordBar = [&] { return std::max((int) words.size() < count ? NEVER : words.top(), isOver ? best : best - BEHIND); };
         const float so = presses.trust * from.model + from.capitals;
         const auto walk = [&](const auto & self, int node, const Alignment & a) -> void {
             for (const llama_token t : trie.nodes[node].pieces) {
                 const float likelihood = likely(t);
                 float promise = so + presses.trust * likelihood + hope(a);
-                const bool isWord = so + presses.trust * likelihood + a.covered > wordBar();
-                if (promise <= bar() && !isWord) continue;
+                float word = so + presses.trust * likelihood + (isOver ? a.now[n] : a.covered);
+                if (promise <= bar() && word <= wordBar()) continue;
                 const std::string piece = from.tokens.empty() && m.pieces[t][0] == ' ' ? m.pieces[t].substr(1) : m.pieces[t];
                 const float cost = capitals(piece, from.tokens.empty());
                 promise += cost;
-                const bool isFollowed = promise > bar();
+                word += cost;
+                const bool isFollowed = promise > bar(), isWord = word > wordBar();
                 if (!isFollowed && !isWord) continue;
-                Path p { from.tokens, from.text + piece, from.model + likelihood, a, promise, from.capitals + cost };
+                Path p { from.tokens, from.text + piece, from.model + likelihood, a, promise, from.capitals + cost, word };
                 p.tokens.push_back(t);
                 if (!isOver) keep(p, p.at.covered, p.model);
-                if (!isFollowed) continue;
-                bests.push(promise);
-                if ((int) bests.size() > beam) bests.pop();
+                else if (isWord) isAnother(word);
+                if (!isFollowed && !isOver) continue;
+                if (isFollowed) {
+                    bests.push(promise);
+                    if ((int) bests.size() > beam) bests.pop();
+                }
                 out.push_back(std::move(p));
             }
             std::array<std::pair<float, int>, 26> ways;
@@ -614,9 +623,17 @@ std::vector<WordModel::Decoded> WordModel::decode(const Presses & presses, int c
         };
         walk(walk, 0, from.at);
     };
+    // The [beam] most promising, and when the word is over those that would do as they are as well.
     const auto keepBest = [&](std::vector<Path> & paths) {
         std::sort(paths.begin(), paths.end(), [](const Path & a, const Path & b) { return a.promise > b.promise; });
-        if ((int) paths.size() > beam) paths.resize(beam);
+        if ((int) paths.size() <= beam) return;
+        const auto rest = paths.begin() + beam;
+        auto end = rest;
+        if (isOver) {
+            std::sort(rest, paths.end(), [](const Path & a, const Path & b) { return a.word > b.word; });
+            while (end != paths.end() && end - rest < count && end->word > std::max(best, NEVER / 2)) ++end;
+        }
+        paths.erase(end, paths.end());
     };
 
     Path root { {}, "", 0, {}, 0, 0 };
@@ -632,41 +649,95 @@ std::vector<WordModel::Decoded> WordModel::decode(const Presses & presses, int c
         extend(root, trie, likely, m.nextHopes, open, bests);
     }
     keepBest(open);
+    // What the word is as it was typed is asked in any case, with a capital and without, in the pieces it is usually written
+    // in: whatever else looks promising, what comes out is not to be worse than that.
+    std::vector<Path> asTyped;
+    if (isOver) for (const bool isCapital : { false, true }) {
+        std::string text;
+        for (const auto & letters : presses.letters) text += (char) ('a' + (std::max_element(letters.begin(), letters.end()) - letters.begin()));
+        if (isCapital) text[0] = (char) (text[0] - 'a' + 'A');
+        asTyped.push_back({ m.tokenize((m.atStart || m.addsSpace ? "" : " ") + text, false), text, 0, {}, 0, capitals(text, true) });
+    }
     // While the word is being typed the model is run once at the most. It goes on from what it has said about shorter
     // beginnings at earlier presses, and so gets one piece further with every press, which is as fast as pieces come.
     for (int round = 0; round < 8 && !open.empty(); round++) {
-        if (round == 0 && m.known.size() > REMEMBERED) m.known.clear();
         if (!isOver && ran > 0) {
             open.erase(std::remove_if(open.begin(), open.end(), [&](const Path & p) { return !m.known.count(p.tokens); }), open.end());
         }
-        std::vector<const Path *> unknown;
-        for (const Path & p : open) if (!m.known.count(p.tokens)) unknown.push_back(&p);
+        // What has been found out while the word was typed is often enough: then nothing that is still to be asked about can
+        // come near the best word, and the model does not have to be run.
+        if (isOver) {
+            for (const Path & p : open) {
+                const auto known = m.known.find(p.tokens);
+                if (known != m.known.end()) keep(p, p.at.now[n], p.model + known->second.ending);
+            }
+            open.erase(std::remove_if(open.begin(), open.end(), [&](const Path & p) {
+                return !m.known.count(p.tokens) && presses.trust * p.model + p.capitals + *std::max_element(p.at.now.begin(), p.at.now.begin() + n + 1) <= best - BEHIND;
+            }), open.end());
+        }
+        // Each with whether something has to be known about all its beginnings as well.
+        std::vector<std::pair<const Path *, bool>> unknown;
+        for (const Path & p : open) {
+            const auto known = m.known.find(p.tokens);
+            if (known == m.known.end()) unknown.push_back({ &p, false }); else known->second.usedAt = m.clock;
+        }
+        if (round == 0) {
+            const auto isKnown = [&](const Path & p) {
+                for (size_t i = 1; i <= p.tokens.size(); i++) if (!m.known.count({ p.tokens.begin(), p.tokens.begin() + i })) return false;
+                return true;
+            };
+            // The one with a capital only if the model has to be run anyway.
+            bool isAskedAsTyped = false;
+            for (size_t i = asTyped.size(); i-- > 0;) {
+                if (isKnown(asTyped[i])) continue;
+                const float atBest = presses.trust * (m.next[asTyped[i].tokens[0]] - m.nextSoftmax.norm) + asTyped[i].capitals;
+                if (atBest <= best - BEHIND || (i > 0 && unknown.empty() && isKnown(asTyped[0]))) asTyped.erase(asTyped.begin() + i);
+                else isAskedAsTyped = true;
+            }
+            if (isAskedAsTyped) for (const Path & p : asTyped) if (!isKnown(p)) unknown.push_back({ &p, true });
+        }
         for (size_t first = 0; first < unknown.size(); first += CANDIDATES) {
             const size_t last = std::min(unknown.size(), first + CANDIDATES);
             llama_batch_ext_clear(m.batch);
-            std::vector<int> at;
+            std::vector<std::pair<std::vector<llama_token>, int>> asked;
             for (size_t p = first; p < last; p++) {
-                const auto & tokens = unknown[p]->tokens;
+                const auto & tokens = unknown[p].first->tokens;
                 const llama_seq_id seq = (llama_seq_id) (1 + p - first);
                 m.fork(seq);
-                int index = 0;
-                for (size_t i = 0; i < tokens.size(); i++) index = m.add(seq, tokens[i], start + (llama_pos) i, i + 1 == tokens.size());
-                at.push_back(index);
+                for (size_t i = 0; i < tokens.size(); i++) {
+                    const bool isAsked = i + 1 == tokens.size() || unknown[p].second;
+                    const int index = m.add(seq, tokens[i], start + (llama_pos) i, isAsked);
+                    if (isAsked) asked.push_back({ { tokens.begin(), tokens.begin() + i + 1 }, index });
+                }
             }
             m.run();
             ran++;
-            for (size_t p = first; p < last; p++) {
-                const float * logits = m.output(at[p - first]);
+            for (const auto & [tokens, index] : asked) {
+                auto & known = m.known[tokens];
+                known.usedAt = m.clock;
+                if (!known.onward.empty()) continue;
+                const float * logits = m.output(index);
                 const Softmax s = softmax(logits, m.endsWord.data(), m.vocabSize);
-                auto & known = m.known[unknown[p]->tokens];
                 known.ending = s.ending;
                 known.onward.resize(m.onward.size());
                 for (size_t i = 0; i < m.onward.size(); i++) known.onward[i] = logits[m.onward[i]] - s.norm;
                 known.hopes = m.goesOn.hopes([&](llama_token t) { return known.onward[m.onwardAt[t]]; });
             }
         }
+        if (round == 0) for (Path & p : asTyped) {
+            p.model = m.next[p.tokens[0]] - m.nextSoftmax.norm;
+            std::vector<llama_token> before { p.tokens[0] };
+            for (size_t i = 1; i < p.tokens.size(); i++) {
+                const int at = p.tokens[i] < (int) m.onwardAt.size() ? m.onwardAt[p.tokens[i]] : -1;
+                p.model += at < 0 ? NEVER : m.known.at(before).onward[at];
+                before.push_back(p.tokens[i]);
+            }
+            keep(p, 0, p.model + m.known.at(before).ending);
+        }
         std::vector<Path> next;
         Bests bests;
+        words = {};
+        if (!isOver) for (const auto & [text, word] : done) isAnother(word.total);
         for (const Path & p : open) {
             const auto & known = m.known.at(p.tokens);
             if (isOver) keep(p, p.at.now[n], p.model + known.ending);
@@ -674,12 +745,16 @@ std::vector<WordModel::Decoded> WordModel::decode(const Presses & presses, int c
         }
         // A word only gets less likely the longer it is.
         if (isOver) next.erase(std::remove_if(next.begin(), next.end(), [&](const Path & p) {
-            return presses.trust * p.model + p.capitals + *std::max_element(p.at.now.begin(), p.at.now.end()) <= best;
+            return presses.trust * p.model + p.capitals + *std::max_element(p.at.now.begin(), p.at.now.begin() + n + 1) <= best;
         }), next.end());
         keepBest(next);
         open = std::move(next);
     }
     if (runs) *runs = ran;
+    m.clock++;
+    while (m.known.size() > REMEMBERED) {
+        m.known.erase(std::min_element(m.known.begin(), m.known.end(), [](const auto & a, const auto & b) { return a.second.usedAt < b.second.usedAt; }));
+    }
     std::vector<Decoded> out;
     for (auto & [text, word] : done) out.push_back(std::move(word));
     std::sort(out.begin(), out.end(), [](const Decoded & a, const Decoded & b) { return a.total > b.total; });
