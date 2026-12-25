@@ -19,4 +19,9 @@
     <cache-path
         name="sticker_converted"
         path="sticker-converted/"/>
+    <!-- The last minutes of the raw recording, when the user shares them. Gone with the next one, or when
+         the screen is opened an hour later. -->
+    <cache-path
+        name="typing_excerpt"
+        path="typing-excerpt/"/>
 </paths>

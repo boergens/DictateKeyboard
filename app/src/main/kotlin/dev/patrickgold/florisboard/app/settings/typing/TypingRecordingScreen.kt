@@ -1,5 +1,7 @@
 package dev.patrickgold.florisboard.app.settings.typing
 
+import android.content.Context
+import android.content.Intent
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,7 +21,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ShareCompat
+import androidx.core.content.FileProvider
 import dev.patrickgold.florisboard.R
+import dev.patrickgold.florisboard.app.settings.advanced.Backup
 import dev.patrickgold.florisboard.ime.nlp.recording.RecordingFiles
 import dev.patrickgold.florisboard.ime.nlp.recording.TypingRecorder
 import dev.patrickgold.florisboard.lib.compose.FlorisScreen
@@ -32,6 +37,28 @@ import org.florisboard.lib.android.showLongToast
 import org.florisboard.lib.compose.FlorisOutlinedButton
 import org.florisboard.lib.compose.stringRes
 
+/** How much is shared to show somebody what has just happened. */
+private const val RECENT_MINUTES = 10
+
+/** Lets the user choose who gets the last minutes. */
+private suspend fun shareRecent(context: Context) {
+    try {
+        val file = TypingRecorder.excerpt(context, RECENT_MINUTES)
+        if (file == null) {
+            context.showLongToast(R.string.typing_recording__nothing_recent, "minutes" to RECENT_MINUTES)
+            return
+        }
+        val chooser = ShareCompat.IntentBuilder(context)
+            .setStream(FileProvider.getUriForFile(context, Backup.FILE_PROVIDER_AUTHORITY, file))
+            .setType("application/zip")
+            .createChooserIntent()
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(chooser)
+    } catch (e: Exception) {
+        context.showLongToast(R.string.typing_recording__not_shared, "problem" to (e.message ?: e.toString()))
+    }
+}
+
 /** The switch for [TypingRecorder], how much there is, and the way out of the phone for it. */
 @Composable
 fun TypingRecordingScreen() = FlorisScreen {
@@ -42,8 +69,10 @@ fun TypingRecordingScreen() = FlorisScreen {
     val scope = rememberCoroutineScope()
     var summary by remember { mutableStateOf<RecordingFiles.Summary?>(null) }
     var changes by remember { mutableIntStateOf(0) }
+    var asksToShare by remember { mutableStateOf(false) }
     var asksToSave by remember { mutableStateOf(false) }
     var asksToDelete by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { TypingRecorder.tidy(context) }
     LaunchedEffect(changes) { summary = runCatching { TypingRecorder.summary() }.getOrNull() }
 
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -81,11 +110,26 @@ fun TypingRecordingScreen() = FlorisScreen {
         TypingRecorder.problem?.let {
             Text(modifier = Modifier.padding(horizontal = 16.dp), text = stringRes(R.string.typing_recording__problem, "problem" to it), color = MaterialTheme.colorScheme.error)
         }
+        FlorisOutlinedButton(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            onClick = { asksToShare = true },
+            text = stringRes(R.string.typing_recording__share, "minutes" to RECENT_MINUTES),
+            enabled = all?.since != null,
+        )
         Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FlorisOutlinedButton(onClick = { asksToSave = true }, text = stringRes(R.string.typing_recording__save), enabled = all?.since != null)
             FlorisOutlinedButton(onClick = { asksToDelete = true }, text = stringRes(R.string.typing_recording__delete), enabled = all?.since != null)
         }
 
+        if (asksToShare) {
+            JetPrefAlertDialog(
+                title = stringRes(R.string.typing_recording__share, "minutes" to RECENT_MINUTES),
+                confirmLabel = stringRes(R.string.typing_recording__share_confirm),
+                onConfirm = { asksToShare = false; scope.launch { shareRecent(context) } },
+                dismissLabel = stringRes(R.string.action__cancel),
+                onDismiss = { asksToShare = false },
+            ) { Text(stringRes(R.string.typing_recording__share_message, "minutes" to RECENT_MINUTES)) }
+        }
         if (asksToSave) {
             JetPrefAlertDialog(
                 title = stringRes(R.string.typing_recording__save),
@@ -99,7 +143,7 @@ fun TypingRecordingScreen() = FlorisScreen {
             JetPrefAlertDialog(
                 title = stringRes(R.string.typing_recording__delete),
                 confirmLabel = stringRes(R.string.typing_recording__delete),
-                onConfirm = { asksToDelete = false; scope.launch { TypingRecorder.delete(); changes++ } },
+                onConfirm = { asksToDelete = false; scope.launch { TypingRecorder.delete(context); changes++ } },
                 dismissLabel = stringRes(R.string.action__cancel),
                 onDismiss = { asksToDelete = false },
             ) { Text(stringRes(R.string.typing_recording__delete_message)) }

@@ -12,6 +12,10 @@ import dev.patrickgold.florisboard.ime.text.keyboard.TextKey
 import java.io.File
 import java.io.OutputStream
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CoroutineScope
@@ -244,8 +248,39 @@ object TypingRecorder {
         guard.withLock { files.export(out, ABOUT) }
     }
 
-    suspend fun delete() = withContext(Dispatchers.IO) {
+    /**
+     * A file to be shared with what has happened in the last [minutes], null if nothing was typed in them. It is
+     * thrown away when the next one is made, or by [tidy].
+     */
+    suspend fun excerpt(context: Context, minutes: Int): File? = withContext(Dispatchers.IO) {
+        write()
+        val recent = guard.withLock { files.recent(System.currentTimeMillis() - minutes * 60_000L) }
+        val folder = excerpts(context).apply { deleteRecursively() }
+        if (recent.none { "\"e\":\"down\"" in it || "\"e\":\"key\"" in it }) return@withContext null
+        check(folder.mkdirs()) { "cannot make $folder" }
+        val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm"))
+        File(folder, "typing-$now-last-$minutes-minutes.zip").also { file ->
+            ZipOutputStream(file.outputStream().buffered()).use { zip ->
+                for ((name, text) in listOf("README.txt" to "Only the last $minutes minutes of this:\n\n$ABOUT", "recent.jsonl" to recent.joinToString("\n", postfix = "\n"))) {
+                    zip.putNextEntry(ZipEntry(name))
+                    zip.write(text.toByteArray())
+                    zip.closeEntry()
+                }
+            }
+        }
+    }
+
+    /** Throws away what was made to be shared a while ago. Not at once: a mail may still be waiting to be sent. */
+    suspend fun tidy(context: Context) = withContext(Dispatchers.IO) {
+        excerpts(context).listFiles().orEmpty().filter { it.lastModified() < System.currentTimeMillis() - 3_600_000L }.forEach { it.delete() }
+    }
+
+    /** The place that res/xml/file_paths.xml opens to the app something is shared with. */
+    private fun excerpts(context: Context) = File(context.cacheDir, "typing-excerpt")
+
+    suspend fun delete(context: Context) = withContext(Dispatchers.IO) {
         guard.withLock {
+            excerpts(context).deleteRecursively()
             while (lines.tryReceive().isSuccess) Unit
             waiting.clear()
             files.delete()

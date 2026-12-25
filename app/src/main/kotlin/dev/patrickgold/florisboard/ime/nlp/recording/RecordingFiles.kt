@@ -11,6 +11,9 @@ import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 
 /**
  * The files of a recording that goes on for weeks: lines of text, a file for each day, the days that are over
@@ -119,10 +122,44 @@ internal class RecordingFiles(private val folder: File, private val today: () ->
         }
     }
 
+    /**
+     * What has happened from [since] on, a time of day in milliseconds. The lines have another clock, which stands
+     * still while the phone sleeps, so it is told by the last `field` before them. In front comes what is needed to
+     * make sense of the first ones, if that is older: the field they are in, without the text that was in it, and
+     * where the keys were.
+     */
+    fun recent(since: Long): List<String> {
+        val out = ArrayList<String>()
+        var clock: Long? = null
+        var field: String? = null
+        var keys: String? = null
+        // Two days, as it may be just after midnight.
+        for (line in files().takeLast(2).asSequence().flatMap(::lines)) {
+            val (at, what, wall) = BEGINNING.find(line)?.destructured ?: continue
+            if (what == "field") clock = wall.toLongOrNull()?.minus(at.toLong())
+            if (clock != null && at.toLong() + clock >= since) {
+                if (out.isEmpty() && what != "field") {
+                    field?.let { out += JsonObject(Json.parseToJsonElement(it).jsonObject - "before").toString() }
+                    keys?.let { out += it }
+                }
+                out += line
+            } else if (what == "field") {
+                field = line
+                keys = null
+            } else if (what == "keys") {
+                keys = line
+            }
+        }
+        return out
+    }
+
     fun delete() { folder.listFiles().orEmpty().forEach { it.delete() } }
 
     private companion object {
         const val OPEN = ".jsonl"
         const val PACKED = ".gz"
+
+        /** As [TypingRecorder] writes them. */
+        val BEGINNING = Regex("""^\{"t":(\d+),"e":"(\w+)"(?:,"wall":(\d+))?""")
     }
 }

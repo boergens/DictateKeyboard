@@ -80,6 +80,11 @@
     <string name="typing_recording__saved" translatable="false">Saved: {days} days, {presses} touches</string>
     <string name="typing_recording__not_saved" translatable="false">It could not be saved: {problem}</string>
     <string name="typing_recording__save_message" translatable="false">The file has every word you typed in this time, private messages included, and is not encrypted. Keep it where only you get at it.</string>
+    <string name="typing_recording__share" translatable="false">Share the last {minutes} minutes</string>
+    <string name="typing_recording__share_confirm" translatable="false">Share</string>
+    <string name="typing_recording__share_message" translatable="false">The file has every word you typed in the last {minutes} minutes, private messages included, and some of the text that stood before them. It is not encrypted. Only share it with somebody who may read that.</string>
+    <string name="typing_recording__nothing_recent" translatable="false">Nothing was recorded in the last {minutes} minutes.</string>
+    <string name="typing_recording__not_shared" translatable="false">It could not be shared: {problem}</string>
     <string name="typing_recording__delete" translatable="false">Delete everything</string>
     <string name="typing_recording__delete_message" translatable="false">This deletes the whole recording on this phone. It cannot be brought back.</string>
     <string name="decision_log__title" translatable="false">Decision log</string>

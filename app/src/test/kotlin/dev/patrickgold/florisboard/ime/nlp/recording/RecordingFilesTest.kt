@@ -105,6 +105,43 @@ class RecordingFilesTest {
         assertEquals(listOf("one"), files.lines().toList())
     }
 
+    private fun field(t: Long, wall: Long, before: String = "") = """{"t":$t,"e":"field","wall":$wall,"in":"a.b","before":"$before"}"""
+    private fun keys(t: Long) = """{"t":$t,"e":"keys","keys":[[97,0,0,1,1,0,0,1,1]]}"""
+    private fun down(t: Long) = """{"t":$t,"e":"down","id":0,"x":1,"y":2}"""
+
+    /** The phone sleeps between the two fields: by the lines' own clock all of this took a second. */
+    @Test
+    fun `the last minutes are told by the time of day, though the lines have another clock`() {
+        val old = listOf(field(100, 1_000_000), keys(150), down(200))
+        val new = listOf(field(1_000, 9_000_000), keys(1_050), down(1_100))
+        files.append(old + new)
+        assertEquals(new, files.recent(since = 8_000_000))
+        assertEquals(old + new, files.recent(since = 1_000_000))
+        assertEquals(emptyList(), files.recent(since = 9_500_000))
+    }
+
+    @Test
+    fun `what begins in the middle of a field gets the field and the keys, but not the older text`() {
+        files.append(listOf(field(10, 500_010), keys(20), field(1_000, 501_000, "a \\\"secret\\\" {x}"), keys(1_010), down(1_020), keys(2_000), down(2_010), down(5_000), down(5_010)))
+        assertEquals(
+            listOf("""{"t":1000,"e":"field","wall":501000,"in":"a.b"}""", keys(2_000), down(5_000), down(5_010)),
+            files.recent(since = 505_000),
+        )
+    }
+
+    @Test
+    fun `the last minutes may begin on the day before, and the phone may have been started anew`() {
+        files.append(listOf(field(900_000, 1_000_000), keys(900_010), down(900_020)))
+        day = "2026-12-25"
+        val after = listOf(down(900_030), field(50, 1_100_000), keys(60), "{\"t\":70,\"e\":\"do", down(80))
+        files.append(after)
+        assertEquals(listOf(field(900_000, 1_000_000), keys(900_010), down(900_020)) + after - "{\"t\":70,\"e\":\"do", files.recent(since = 1_000_000))
+        // Nobody knows when something was that no field came before.
+        files.delete()
+        files.append(listOf(down(5)))
+        assertEquals(emptyList(), files.recent(since = 0))
+    }
+
     @Test
     fun `deleted is deleted`() {
         files.append(listOf("one")); day = "2026-12-25"; files.append(listOf("two"))
