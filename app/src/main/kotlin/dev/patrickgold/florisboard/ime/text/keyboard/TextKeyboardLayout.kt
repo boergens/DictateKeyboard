@@ -690,11 +690,13 @@ private class TextKeyboardLayoutController(
             // decodes from these coordinates, so a tap halfway between two keys stays distinguishable from a
             // dead-centre one. Consumed when the resulting character reaches the editor.
             if (key.computedData.type == KeyType.CHARACTER) {
-                TouchTrace.pendingTap(event.getX(pointer.index), event.getY(pointer.index))
-                TouchTrace.pendingContact(
+                TouchTrace.down(
+                    pointer.id, event.getX(pointer.index), event.getY(pointer.index),
                     event.getTouchMajor(pointer.index), event.getTouchMinor(pointer.index),
                     event.getOrientation(pointer.index), event.eventTime,
                 )
+            } else {
+                TouchTrace.cancel(pointer.id)
             }
             pointer.pressedKeyInfo = inputEventDispatcher.sendDown(
                 data = key.computedData,
@@ -827,9 +829,8 @@ private class TextKeyboardLayoutController(
         val activeKey = pointer.activeKey
         if (activeKey?.computedData?.type == KeyType.CHARACTER) {
             // The index may have moved on: a finger is also let go when the next one comes down.
-            event.findPointerIndex(pointer.id).takeIf { it >= 0 }?.let { i ->
-                TouchTrace.growPendingContact(event.getTouchMajor(i), event.getTouchMinor(i), event.getOrientation(i))
-            }
+            val i = event.findPointerIndex(pointer.id)
+            if (i >= 0) TouchTrace.lift(pointer.id, event.getTouchMajor(i), event.getTouchMinor(i), event.getOrientation(i)) else TouchTrace.lift(pointer.id, 0f, 0f, 0f)
         }
         if (initialKey != null && activeKey != null) {
             activeKey.isPressed = false
@@ -890,6 +891,7 @@ private class TextKeyboardLayoutController(
      *   whole point of it — but must not survive a real cancel.
      */
     private fun onTouchCancelInternal(event: MotionEvent, pointer: TouchPointer, isRebind: Boolean = false) {
+        TouchTrace.cancel(pointer.id)
         flogDebug(LogTopic.TEXT_KEYBOARD_VIEW) { "pointer=$pointer" }
         // How far real thumbs stray while they scrub, which is what SIDEWAYS_FIRST_LINE_TRAVEL_DP has to
         // clear (issue #428). Read with `adb logcat -d | grep "Space glide"`.

@@ -317,6 +317,20 @@ class LiveReaderTest {
         assertEquals("he went in to ", desk.page.text)
     }
 
+    /** The next finger was down already, and the space was thought to be where that one is: a place no space can have. */
+    @Test
+    fun `a space in the wrong place does not outweigh all the words`() = desk { desk ->
+        desk.write("he went"); advanceTimeBy(500)
+        desk.type("in")
+        val (x, y) = EvalKeyboard.centres.getValue('t')
+        desk.reader.finish(Press(' ', x, y, bar = BAR)); desk.page.text += " "; desk.reader.arrive(desk.context)
+        advanceTimeBy(300)
+        desk.type("to")
+        val end = desk.space()!!
+        assertEquals("he went in to ", desk.page.text)
+        assertTrue(end.candidates.all { it.surprise > 0 }, "${end.candidates}")
+    }
+
     @Test
     fun `only what stands right behind a space is ever joined`() = desk { desk ->
         val x = EvalKeyboard.centres.getValue('n').first

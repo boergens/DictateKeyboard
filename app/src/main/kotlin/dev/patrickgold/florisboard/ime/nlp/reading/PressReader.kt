@@ -207,7 +207,9 @@ internal class PressReader(
         val key = if (char in 'a'..'z') keys[char - 'a'] else -1
         val layout = layout
         if (press.bar.isNaN() || key < 0 || layout == null) return costs.letter * 1.5f
-        val excess = layout.sqDistance(key, press.x, press.y) - (press.y - press.bar) * (press.y - press.bar)
+        // Nowhere is a letter nearer than the bar that was hit, whatever is said about the place. Without this bound a wrong
+        // place could be worth more than all the words around it.
+        val excess = max(layout.sqDistance(key, press.x, press.y) - (press.y - press.bar) * (press.y - press.bar), 0f)
         return max(costs.change - excess / (2 * costs.scatter * exp(costs.hurry * press.haste)), costs.letter * 1.5f)
     }
 

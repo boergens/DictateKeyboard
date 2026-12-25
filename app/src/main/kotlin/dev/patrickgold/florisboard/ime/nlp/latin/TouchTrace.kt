@@ -39,8 +39,8 @@ object TouchTrace {
     private val ys = FloatArray(MAX_LENGTH)
     private val contacts = arrayOfNulls<Contact>(MAX_LENGTH)
 
-    // Position of the touch-down that is about to produce a character, in key-width units. Set when a key
-    // is pressed and consumed when the resulting character is committed, so the coordinate travels with the
+    // Position of the touch-down that is about to produce a character, in key-width units. Set when the finger
+    // is lifted and consumed when the resulting character is committed, so the coordinate travels with the
     // keystroke without threading it through the whole input-event plumbing.
     private var pendingX = EXACT
     private var pendingY = EXACT
@@ -65,33 +65,40 @@ object TouchTrace {
      */
     private var coordsValid = true
 
-    /** A character key was pressed at the given raw touch position (pixels). */
-    @Synchronized
-    fun pendingTap(xPx: Float, yPx: Float) {
-        val p = KeyProximityInfo.normalize(xPx, yPx)
-        if (p == null) {
-            markPendingExact()
-            return
-        }
-        pendingX = p[0]
-        pendingY = p[1]
-        hasPending = true
-    }
+    /** A finger that is still down on a character key, [point] in key-width units, null if there are none yet. */
+    private class Finger(val point: FloatArray?, val contact: Contact)
 
-    /** What there is to know about the finger behind the tap just announced by [pendingTap], sizes in pixels. */
+    /**
+     * The fingers that are down, by their number. Who types fast has the next one down before the last is lifted, and
+     * the space bar, unlike a letter, only counts when it is: with one place for both, the space came to where the
+     * letter behind it was, and that letter, with the whole word after it, to nowhere.
+     */
+    private val fingers = HashMap<Int, Finger>()
+
+    /** [finger] came down on a character key at the given raw touch position; positions and sizes in pixels. */
     @Synchronized
-    fun pendingContact(majorPx: Float, minorPx: Float, angle: Float, time: Long) {
+    fun down(finger: Int, xPx: Float, yPx: Float, majorPx: Float, minorPx: Float, angle: Float, time: Long) {
         val size = KeyProximityInfo.normalize(majorPx, minorPx)
-        pendingContact = Contact(size?.get(0) ?: 0f, size?.get(1) ?: 0f, angle, time)
+        fingers[finger] = Finger(KeyProximityInfo.normalize(xPx, yPx), Contact(size?.get(0) ?: 0f, size?.get(1) ?: 0f, angle, time))
     }
 
-    /** The finger is being lifted. It is flattest somewhere in between, so the larger of the two areas counts. */
+    /**
+     * [finger] is being lifted, and the character its key is about to make gets its place. It is flattest somewhere
+     * in between, so the larger of the two areas counts; the one now is 0 if it is not known.
+     */
     @Synchronized
-    fun growPendingContact(majorPx: Float, minorPx: Float, angle: Float) {
-        val before = pendingContact ?: return
-        val size = KeyProximityInfo.normalize(majorPx, minorPx) ?: return
-        if (size[0] > before.major) pendingContact = Contact(size[0], size[1], angle, before.time)
+    fun lift(finger: Int, majorPx: Float, minorPx: Float, angle: Float) {
+        val lifted = fingers.remove(finger) ?: return
+        val size = KeyProximityInfo.normalize(majorPx, minorPx)
+        pendingX = lifted.point?.get(0) ?: EXACT
+        pendingY = lifted.point?.get(1) ?: EXACT
+        hasPending = true
+        pendingContact = lifted.contact.let { if (size != null && size[0] > it.major) Contact(size[0], size[1], angle, it.time) else it }
     }
+
+    /** [finger] makes no character after all: it slid off its key, or turned into a gesture. */
+    @Synchronized
+    fun cancel(finger: Int) { fingers.remove(finger) }
 
     /**
      * The next character comes from a deliberate choice rather than a plain tap (long-press accent picker,
@@ -138,7 +145,10 @@ object TouchTrace {
         if (chars.isNotEmpty()) chars.setLength(chars.length - 1)
     }
 
-    /** Forget everything — the composing word ended or the editor state changed underneath us. */
+    /**
+     * Forget everything — the composing word ended or the editor state changed underneath us. Not the [fingers] that
+     * are still down, though: they belong to what comes next.
+     */
     @Synchronized
     fun reset() {
         chars.setLength(0)
