@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.patrickgold.florisboard.R
 import dev.patrickgold.florisboard.ime.nlp.recording.RecordingFiles
+import dev.patrickgold.florisboard.ime.nlp.recording.SituationReport
 import dev.patrickgold.florisboard.ime.nlp.recording.TypingRecorder
 import dev.patrickgold.florisboard.lib.compose.FlorisScreen
 import dev.patrickgold.jetpref.datastore.ui.SwitchPreference
@@ -86,6 +87,9 @@ fun TypingRecordingScreen() = FlorisScreen {
             title = stringRes(R.string.typing_recording__keep),
             summary = stringRes(R.string.typing_recording__keep_summary),
         )
+        if (SituationReport.isOn) {
+            Text(modifier = Modifier.padding(horizontal = 16.dp), text = stringRes(R.string.situation_report__about, "word" to SituationReport.CODE_WORD, "minutes" to SituationReport.MINUTES))
+        }
         val all = summary
         Text(
             modifier = Modifier.padding(16.dp),

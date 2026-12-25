@@ -9,6 +9,7 @@ import dev.patrickgold.florisboard.BuildConfig
 import dev.patrickgold.florisboard.ime.editor.FlorisEditorInfo
 import dev.patrickgold.florisboard.ime.nlp.reading.LiveReader
 import dev.patrickgold.florisboard.ime.text.keyboard.TextKey
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.OutputStream
 import java.time.LocalDate
@@ -34,7 +35,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * contact with the glass with its place, size and moment, where the keys were, and what the text became.
  *
  * It holds all that was typed, so it is off unless the user or the maker of a private build says otherwise, stays
- * in the app's own folder, is left out of backups, and leaves the phone only when the user saves a copy. Of password
+ * in the app's own folder, is left out of backups, and leaves the phone only when the user saves or shares a copy, or
+ * asks for it with a word in a build that has somewhere to send it to ([SituationReport]). Of password
  * fields, incognito mode and terminals, where nobody can tell a password from a command, only the fact is recorded.
  */
 object TypingRecorder {
@@ -58,6 +60,9 @@ object TypingRecorder {
 
     /** Whether what is going on now is none of anybody's business. */
     @Volatile private var isPrivate: () -> Boolean = { true }
+
+    /** Whether what is going on now may be recorded, were it switched on. */
+    internal val mayRecord: Boolean get() = isStarted && !isPrivate()
 
     /** What went wrong last, for the settings to show: a recording that fails must not do so in silence. */
     @Volatile var problem: String? = null
@@ -253,22 +258,32 @@ object TypingRecorder {
      * thrown away when the next one is made, or by [tidy].
      */
     suspend fun excerpt(context: Context, minutes: Int): File? = withContext(Dispatchers.IO) {
-        write()
-        val recent = guard.withLock { files.recent(System.currentTimeMillis() - minutes * 60_000L) }
+        val recent = recent(minutes)
         val folder = excerpts(context).apply { deleteRecursively() }
         if (recent.none { "\"e\":\"down\"" in it || "\"e\":\"key\"" in it }) return@withContext null
         check(folder.mkdirs()) { "cannot make $folder" }
         val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm"))
         File(folder, "typing-$now-last-$minutes-minutes.zip").also { file ->
-            ZipOutputStream(file.outputStream().buffered()).use { zip ->
-                for ((name, text) in listOf("README.txt" to "Only the last $minutes minutes of this:\n\n$ABOUT", "recent.jsonl" to recent.joinToString("\n", postfix = "\n"))) {
-                    zip.putNextEntry(ZipEntry(name))
-                    zip.write(text.toByteArray())
-                    zip.closeEntry()
-                }
-            }
+            file.writeBytes(zip(listOf("README.txt" to "Only the last $minutes minutes of this:\n\n$ABOUT", "recent.jsonl" to recent.joinToString("\n", postfix = "\n"))))
         }
     }
+
+    /** What has happened in the last [minutes], up to this moment. */
+    internal suspend fun recent(minutes: Int): List<String> = withContext(Dispatchers.IO) {
+        write()
+        guard.withLock { files.recent(System.currentTimeMillis() - minutes * 60_000L) }
+    }
+
+    /** Files with these names and texts in one. */
+    internal fun zip(files: List<Pair<String, String>>): ByteArray = ByteArrayOutputStream().also { out ->
+        ZipOutputStream(out).use { zip ->
+            for ((name, text) in files) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(text.toByteArray())
+                zip.closeEntry()
+            }
+        }
+    }.toByteArray()
 
     /** Throws away what was made to be shared a while ago. Not at once: a mail may still be waiting to be sent. */
     suspend fun tidy(context: Context) = withContext(Dispatchers.IO) {
@@ -287,7 +302,7 @@ object TypingRecorder {
         }
     }
 
-    private const val ABOUT = """Everything that was typed on the keyboard, raw. THIS CONTAINS ALL THE TEXT. Keep it to yourself.
+    internal const val ABOUT = """Everything that was typed on the keyboard, raw. THIS CONTAINS ALL THE TEXT. Keep it to yourself.
 
 A file for each day (.gz ones are packed), a JSON object on each line, in the order in which things happened.
 "t" is a time in milliseconds since the phone was started, its sleep not counted; "e" says what it is:

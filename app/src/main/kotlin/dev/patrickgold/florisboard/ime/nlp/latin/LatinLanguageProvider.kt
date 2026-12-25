@@ -34,6 +34,7 @@ import dev.patrickgold.florisboard.ime.nlp.SuggestionCandidate
 import dev.patrickgold.florisboard.ime.nlp.SuggestionProvider
 import dev.patrickgold.florisboard.ime.nlp.WordOrigin
 import dev.patrickgold.florisboard.ime.nlp.WordSuggestionCandidate
+import dev.patrickgold.florisboard.ime.nlp.recording.SituationReport
 import dev.patrickgold.florisboard.lib.devtools.flogDebug
 import dev.patrickgold.florisboard.lib.devtools.flogInfo
 import kotlinx.coroutines.CoroutineScope
@@ -1352,6 +1353,8 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
                 ?.entriesStartingWith("", WordLearningGate.scoreFloorFor(WordLearningGate.SIGHTINGS_FOR_SUGGESTIONS), Int.MAX_VALUE)
                 ?.forEach { (word, _) -> own += word }
         }
+        // In no dictionary, and yet it is to be understood however badly it is hit.
+        if (SituationReport.isOn) own += SituationReport.CODE_WORD
         // An address or a phrase behind a shortcut is no word to be read out of presses.
         own.removeAll { word -> word.any { !it.isLetter() && it != '\'' && it != '’' } }
         return AllWords(dictionary, own)

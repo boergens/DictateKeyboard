@@ -15,8 +15,12 @@
 # from 1. Android installs no update with a lower version code than what is there, so a phone with a
 # private build stays with those, and goes back to the public ones only by uninstalling the app first.
 #
+# If there is a mailbox for it, typing "popsicle" on the phone reports what has just happened (SituationReport.kt).
+# --no-recording leaves that out as well: such a build is for somebody else, whose typing is none of our business.
+#
 # RELEASES  where the APKs are                      (default: releases, next to this repository)
 # SIGNING   the folder with the keystore.properties (default: ~/.config/android-keyboard-signing)
+# REPORTING the file that says where the mailbox is (default: ~/.config/android-keyboard-reports/report.properties)
 #
 set -euo pipefail
 
@@ -35,6 +39,7 @@ die() { echo "$*" >&2; exit 1; }
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 releases="${RELEASES:-../releases}"
 signing="${SIGNING:-$HOME/.config/android-keyboard-signing}"
+reporting="${REPORTING:-$HOME/.config/android-keyboard-reports/report.properties}"
 
 recording=true
 upload=true
@@ -75,11 +80,21 @@ if [ ! -e keystore.properties ]; then
     ln -sfn "$signing/keystore.properties" keystore.properties
 fi
 
+extra=()
+if [ "$recording" = false ]; then
+    :
+elif [ -f "$reporting" ]; then
+    extra+=("-PprojectReporting=$reporting")
+else
+    echo "Without reports: there is no $reporting."
+fi
+
 echo "Building $version from $(git log -1 --format='%h %s')"
 ./gradlew --console=plain :app:assembleRelease \
     -PprojectAbis=arm64-v8a \
     -PprojectHexagon=true \
     -PprojectRecording="$recording" \
+    ${extra[@]+"${extra[@]}"} \
     -PprojectVersionCode=$((1000 + number)) \
     -PprojectVersionName="$version"
 

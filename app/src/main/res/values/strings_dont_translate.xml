@@ -71,7 +71,7 @@
     <string name="typing_recording__is_on" translatable="false">On: everything you type is kept on this phone</string>
     <string name="typing_recording__is_off" translatable="false">Off</string>
     <string name="typing_recording__keep" translatable="false">Record everything I type</string>
-    <string name="typing_recording__keep_summary" translatable="false">Every touch with its place, size and time, where the keys were, and the text. It stays on this phone, inside this app, until you save a copy. Password fields, incognito mode and terminals are left out. Card numbers or codes in other fields are not. Uninstalling the app deletes it.</string>
+    <string name="typing_recording__keep_summary" translatable="false">Every touch with its place, size and time, where the keys were, and the text. It stays on this phone, inside this app, until you save or share a copy. Password fields, incognito mode and terminals are left out. Card numbers or codes in other fields are not. Uninstalling the app deletes it.</string>
     <string name="typing_recording__summary" translatable="false">{days} days since {since}: {presses} touches, {size}</string>
     <string name="typing_recording__empty" translatable="false">Nothing recorded yet.</string>
     <string name="typing_recording__counting" translatable="false">Counting…</string>
@@ -87,6 +87,10 @@
     <string name="typing_recording__not_shared" translatable="false">It could not be shared: {problem}</string>
     <string name="typing_recording__delete" translatable="false">Delete everything</string>
     <string name="typing_recording__delete_message" translatable="false">This deletes the whole recording on this phone. It cannot be brought back.</string>
+    <string name="situation_report__about" translatable="false">Type “{word}” and a space to report what has just happened: the last {minutes} minutes of this recording, the last words of the decision log and your typing settings are sent, without asking again, to whoever built this app for you. Only they can open it.</string>
+    <string name="situation_report__sent" translatable="false">Reported</string>
+    <string name="situation_report__waiting" translatable="false">Not reported yet, it is tried again: {problem}</string>
+    <string name="situation_report__failed" translatable="false">No report could be made: {problem}</string>
     <string name="decision_log__title" translatable="false">Decision log</string>
     <string name="decision_log__entry_summary" translatable="false">See how the last words came about</string>
     <string name="decision_log__keep" translatable="false">Keep a log</string>

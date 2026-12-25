@@ -60,6 +60,7 @@ import dev.patrickgold.florisboard.ime.landscapeinput.LandscapeInputUiMode
 import dev.patrickgold.florisboard.ime.landscapeinput.showsFullscreenInput
 import dev.patrickgold.florisboard.ime.lifecycle.LifecycleInputMethodService
 import dev.patrickgold.florisboard.ime.nlp.NlpInlineAutofill
+import dev.patrickgold.florisboard.ime.nlp.recording.SituationReport
 import dev.patrickgold.florisboard.ime.nlp.recording.TypingRecorder
 import dev.patrickgold.florisboard.ime.text.key.KeyVariation
 import dev.patrickgold.florisboard.ime.theme.WallpaperChangeReceiver
@@ -408,6 +409,7 @@ class FlorisImeService : LifecycleInputMethodService() {
             languages = subtypeManager.subtypes.map { it.primaryLocale.base },
         )
         nlpManager.prepareReading()
+        SituationReport.sendWaiting(this)
         TypingRecorder.field(editorInfo, editorInstance.activeContent.textBeforeSelection, subtypeManager.subtypes.map { it.primaryLocale.languageTag() })
 
         // Typed snippet triggers (issue #283) are plain local text and must work without rewording ever

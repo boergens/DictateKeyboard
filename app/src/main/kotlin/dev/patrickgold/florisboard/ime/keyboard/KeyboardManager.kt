@@ -65,6 +65,7 @@ import dev.patrickgold.florisboard.ime.nlp.latin.DictFold
 import dev.patrickgold.florisboard.ime.nlp.llm.DecisionLog
 import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelClient
 import dev.patrickgold.florisboard.ime.nlp.reading.LiveReader
+import dev.patrickgold.florisboard.ime.nlp.recording.SituationReport
 import dev.patrickgold.florisboard.ime.nlp.recording.TypingRecorder
 import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
 import dev.patrickgold.florisboard.ime.nlp.latin.WordLearningGate
@@ -1093,7 +1094,48 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         return token.takeIf { SnippetTriggers.bodyFor(it) != null }
     }
 
+    /**
+     * Reports what has just happened if the word before the cursor is the code word for that ([SituationReport]).
+     * The word is gone then, and what ended it is not written. Neither does it count where nothing is recorded.
+     */
+    private fun reportSituation(): Boolean {
+        if (!SituationReport.isOn || !TypingRecorder.mayRecord) return false
+        val content = editorInstance.activeContent
+        if (content.selection.isSelectionMode) return false
+        val length = when {
+            isCodeWord(SnippetTriggers.triggerCandidate(content.textBeforeSelection)) -> SituationReport.CODE_WORD.length
+            // Typed letter by letter, and taken for something else.
+            isCodeWord(nlpManager.reading.reader.typed) -> content.composingText.length
+            else -> return false
+        }
+        report(length)
+        return true
+    }
+
+    /** The same for a word that has only become the code word when it was corrected at its end, to [correction]. */
+    private fun reportSituation(correction: SuggestionCandidate?): Boolean {
+        if (!SituationReport.isOn || !TypingRecorder.mayRecord || !isCodeWord(correction?.text?.toString())) return false
+        // The cached content may not have it yet.
+        if (!isCodeWord(editorInstance.textBeforeCursorFromEditor(SituationReport.CODE_WORD.length))) return false
+        report(SituationReport.CODE_WORD.length)
+        return true
+    }
+
+    private fun isCodeWord(word: String?) = word.equals(SituationReport.CODE_WORD, ignoreCase = true)
+
+    private fun report(length: Int) {
+        nlpManager.reading.reader.letGo()
+        TouchTrace.reset()
+        editorInstance.autoSpace.setInactive()
+        editorInstance.phantomSpace.setInactive()
+        editorInstance.replaceTextBeforeCursor(length, "")
+        pendingAutoCorrection = null
+        lastWordCorrection = null
+        SituationReport.make(appContext)
+    }
+
     private fun expandSnippet(boundary: String): Boolean {
+        if (reportSituation()) return true
         val token = pendingSnippetTrigger() ?: return false
         val body = SnippetTriggers.bodyFor(token) ?: return false
 
@@ -1538,6 +1580,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         // say and declined (issue #333).
         val standaloneCapitalization = pendingStandaloneCapitalization()
         val candidate = endOfWord(bySpace = true)
+        if (reportSituation(candidate)) return
         if (candidate == null) {
             applyStandaloneCapitalization(standaloneCapitalization)
         }

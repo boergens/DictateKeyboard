@@ -98,6 +98,10 @@ configure<ApplicationExtension> {
         buildConfigField("String", "BUILD_COMMIT_HASH", "\"${getGitCommitHash().get()}\"")
         // Whether everything that is typed is kept from the start. Only ever for a build one makes for oneself.
         buildConfigField("boolean", "RECORDS_TYPING", (providers.gradleProperty("projectRecording").orNull == "true").toString())
+        // Where SituationReport reports to: a file with the url, the token and the public key of a mailbox, outside
+        // the repository. For a build one makes for oneself, too; in the others there is none, and nothing is reported.
+        val reporting = Properties().apply { providers.gradleProperty("projectReporting").orNull?.let { file(it).inputStream().use(::load) } }
+        for (name in listOf("url", "token", "key")) buildConfigField("String", "REPORT_${name.uppercase()}", "\"${reporting.getProperty(name).orEmpty()}\"")
 
         sourceSets {
             maybeCreate("main").apply {
