@@ -83,13 +83,16 @@ struct Trie {
     struct Node { std::array<int, 26> next; std::vector<llama_token> pieces; Node() { next.fill(-1); } };
     std::vector<Node> nodes { Node() };
     std::vector<int> above { -1 };                          // the node every node hangs on, always an earlier one
+    std::vector<int> height { 0 };                          // the most letters that still come below every node
     std::vector<std::pair<llama_token, int>> pieces;        // all of them, with their nodes
     void add(const std::string & keys, llama_token piece) {
-        int at = 0;
+        int at = 0, left = (int) keys.size();
+        height[at] = std::max(height[at], left);
         for (const char c : keys) {
             const int k = c - 'a';
-            if (nodes[at].next[k] < 0) { nodes[at].next[k] = (int) nodes.size(); nodes.emplace_back(); above.push_back(at); }
+            if (nodes[at].next[k] < 0) { nodes[at].next[k] = (int) nodes.size(); nodes.emplace_back(); above.push_back(at); height.push_back(0); }
             at = nodes[at].next[k];
+            height[at] = std::max(height[at], --left);
         }
         nodes[at].pieces.push_back(piece);
         pieces.push_back({ piece, at });
@@ -511,6 +514,19 @@ std::vector<WordModel::Decoded> WordModel::decode(const Presses & presses, int c
         return -AHEAD * std::min(behind, 6);
     };
 
+    // While the word is being typed: how well any word that goes on from here by at most [more] letters can explain the
+    // presses at the most. The presses there are no letters for are stray ones.
+    std::array<int, LONGEST + 1> againFrom {};
+    for (int i = n; i-- > 0;) againFrom[i] = againFrom[i + 1] + (isAgain(i) ? 1 : 0);
+    const auto reach = [&](const Alignment & a, int more) {
+        float best = a.covered;
+        for (int i = 0; i <= n; i++) {
+            const int stray = std::max(0, n - i - more), again = std::min(stray, againFrom[i]);
+            best = std::max(best, a.now[i] + again * presses.doubled + (stray - again) * presses.extra);
+        }
+        return best;
+    };
+
     struct Path { std::vector<llama_token> tokens; std::string text; float model; Alignment at; float promise; float capitals; };
     const auto capitals = [&](const std::string & text, bool isBeginning) {
         float cost = 0;
@@ -525,27 +541,60 @@ std::vector<WordModel::Decoded> WordModel::decode(const Presses & presses, int c
     std::map<std::string, Decoded> done;
     float best = NEVER;
     int ran = 0;
+    using Bests = std::priority_queue<float, std::vector<float>, std::greater<float>>;
+    Bests foretold;      // while the word is being typed, what the [count] best words so far come to
+
+    const llama_pos start = (llama_pos) m.tokens.size();
+    const auto keep = [&](const Path & p, float fingers, float model) {
+        fingers += p.capitals;
+        const float total = fingers + presses.trust * model;
+        if (fingers < NEVER / 2) return;
+        best = std::max(best, total);
+        auto & known = done[p.text];
+        if (!known.text.empty() && known.total >= total) return;
+        known = { p.text, total, fingers, model, {}, p.text };
+        for (const llama_token t : p.tokens) known.pieces.push_back(m.pieces[t]);
+        if (isOver) return;
+        foretold.push(total);
+        if ((int) foretold.size() > count) foretold.pop();
+        // Where the letters end that the presses account for.
+        size_t end = 0;
+        std::string keys;
+        while (end < p.text.size() && (int) keys.size() < p.at.coveredBy) {
+            const int length = std::max(1, wordCharacter(p.text, end));
+            keysOf(p.text.substr(end, length), keys);
+            end += length;
+        }
+        known.begun = p.text.substr(0, end);
+    };
 
     // All the ways to go on from [from] with one more piece, given how likely the model holds each to be there.
     // [hopes] says so for the best piece below every node, so that whole branches can be left out: only what may still
     // be among the [beam] best is looked at.
-    const auto extend = [&](const Path & from, const Trie & trie, const auto & likely, const std::vector<float> & hopes, std::vector<Path> & out, std::priority_queue<float, std::vector<float>, std::greater<float>> & bests) {
+    const auto extend = [&](const Path & from, const Trie & trie, const auto & likely, const std::vector<float> & hopes, std::vector<Path> & out, Bests & bests) {
         // Not worth following either: what is so far behind the best word there is that it will not catch up.
         const auto bar = [&] { return std::max((int) bests.size() < beam ? NEVER : bests.top(), best - BEHIND); };
+        // A word that explains all presses is an answer as it is, and needs no run of the model. So it does not have to be
+        // among the [beam] best, where it would lose to beginnings of which everything is still hoped for.
+        const auto wordBar = [&] { return isOver ? -NEVER : std::max((int) foretold.size() < count ? NEVER : foretold.top(), best - BEHIND); };
         const float so = presses.trust * from.model + from.capitals;
         const auto walk = [&](const auto & self, int node, const Alignment & a) -> void {
             for (const llama_token t : trie.nodes[node].pieces) {
                 const float likelihood = likely(t);
                 float promise = so + presses.trust * likelihood + hope(a);
-                if (promise <= bar()) continue;
+                const bool isWord = so + presses.trust * likelihood + a.covered > wordBar();
+                if (promise <= bar() && !isWord) continue;
                 const std::string piece = from.tokens.empty() && m.pieces[t][0] == ' ' ? m.pieces[t].substr(1) : m.pieces[t];
                 const float cost = capitals(piece, from.tokens.empty());
                 promise += cost;
-                if (promise <= bar()) continue;
-                bests.push(promise);
-                if ((int) bests.size() > beam) bests.pop();
+                const bool isFollowed = promise > bar();
+                if (!isFollowed && !isWord) continue;
                 Path p { from.tokens, from.text + piece, from.model + likelihood, a, promise, from.capitals + cost };
                 p.tokens.push_back(t);
+                if (!isOver) keep(p, p.at.covered, p.model);
+                if (!isFollowed) continue;
+                bests.push(promise);
+                if ((int) bests.size() > beam) bests.pop();
                 out.push_back(std::move(p));
             }
             std::array<std::pair<float, int>, 26> ways;
@@ -553,13 +602,14 @@ std::vector<WordModel::Decoded> WordModel::decode(const Presses & presses, int c
             for (int k = 0; k < 26; k++) {
                 const int next = trie.nodes[node].next[k];
                 // Before the letter is held against the presses: no letter makes the piece likelier.
-                if (next >= 0 && so + presses.trust * hopes[next] > bar()) ways[count++] = { hopes[next], k };
+                if (next >= 0 && so + presses.trust * hopes[next] > std::min(bar(), wordBar())) ways[count++] = { hopes[next], k };
             }
             std::sort(ways.begin(), ways.begin() + count, [](const auto & x, const auto & y) { return x.first > y.first; });
             for (int w = 0; w < count; w++) {
                 const int k = ways[w].second, next = trie.nodes[node].next[k];
                 const Alignment b = step(a, k);
-                if (so + presses.trust * hopes[next] + hope(b) + slack(b) > bar()) self(self, next, b);
+                const float likeliest = so + presses.trust * hopes[next];
+                if (likeliest + hope(b) + slack(b) > bar() || likeliest + reach(b, trie.height[next]) > wordBar()) self(self, next, b);
             }
         };
         walk(walk, 0, from.at);
@@ -574,7 +624,6 @@ std::vector<WordModel::Decoded> WordModel::decode(const Presses & presses, int c
     root.at.before.fill(NEVER);
     root.at.now[0] = 0;
     extra(root.at.now);
-    using Bests = std::priority_queue<float, std::vector<float>, std::greater<float>>;
     {
         const Trie & trie = m.atStart ? m.begunAtStart : m.begins;
         const auto likely = [&](llama_token t) { return m.next[t] - m.nextSoftmax.norm; };
@@ -583,30 +632,13 @@ std::vector<WordModel::Decoded> WordModel::decode(const Presses & presses, int c
         extend(root, trie, likely, m.nextHopes, open, bests);
     }
     keepBest(open);
-    const llama_pos start = (llama_pos) m.tokens.size();
-    const auto keep = [&](const Path & p, float fingers, float model) {
-        fingers += p.capitals;
-        const float total = fingers + presses.trust * model;
-        if (fingers < NEVER / 2) return;
-        best = std::max(best, total);
-        auto & known = done[p.text];
-        if (!known.text.empty() && known.total >= total) return;
-        known = { p.text, total, fingers, model, {}, p.text };
-        for (const llama_token t : p.tokens) known.pieces.push_back(m.pieces[t]);
-        if (isOver) return;
-        // Where the letters end that the presses account for.
-        size_t end = 0;
-        std::string keys;
-        while (end < p.text.size() && (int) keys.size() < p.at.coveredBy) {
-            const int length = std::max(1, wordCharacter(p.text, end));
-            keysOf(p.text.substr(end, length), keys);
-            end += length;
+    // While the word is being typed the model is run once at the most. It goes on from what it has said about shorter
+    // beginnings at earlier presses, and so gets one piece further with every press, which is as fast as pieces come.
+    for (int round = 0; round < 8 && !open.empty(); round++) {
+        if (round == 0 && m.known.size() > REMEMBERED) m.known.clear();
+        if (!isOver && ran > 0) {
+            open.erase(std::remove_if(open.begin(), open.end(), [&](const Path & p) { return !m.known.count(p.tokens); }), open.end());
         }
-        known.begun = p.text.substr(0, end);
-    };
-    if (!isOver) for (const Path & p : open) keep(p, p.at.covered, p.model);
-    for (int round = 0; round < (isOver ? 8 : 1) && !open.empty(); round++) {
-        if (m.known.size() > REMEMBERED) m.known.clear();
         std::vector<const Path *> unknown;
         for (const Path & p : open) if (!m.known.count(p.tokens)) unknown.push_back(&p);
         for (size_t first = 0; first < unknown.size(); first += CANDIDATES) {
@@ -645,7 +677,6 @@ std::vector<WordModel::Decoded> WordModel::decode(const Presses & presses, int c
             return presses.trust * p.model + p.capitals + *std::max_element(p.at.now.begin(), p.at.now.end()) <= best;
         }), next.end());
         keepBest(next);
-        if (!isOver) for (const Path & p : next) keep(p, p.at.covered, p.model);
         open = std::move(next);
     }
     if (runs) *runs = ran;
