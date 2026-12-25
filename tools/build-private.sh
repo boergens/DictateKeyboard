@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 #
 # Builds the next private APK: a signed release for arm64, with the libraries for Qualcomm's Hexagon and
-# with typing recorded from the start. It ends up as ../releases/keyboard-<version>-private.<number>.apk.
+# with typing recorded from the start. It ends up as ../releases/keyboard-<version>-private.<number>.apk, and
+# on GitHub in a draft of a release, which nobody sees who may not write to the repository: the link it prints
+# at the end opens on the phone, in a browser that is signed in there.
 #
 # These are for one's own phone. The public ones are built by .github/workflows/fork-build.yml, without
 # the Hexagon's libraries (see app/build.gradle.kts) and without the recording.
 #
-# Usage:  tools/build-private.sh [--no-recording] [number]
+# Usage:  tools/build-private.sh [--no-recording] [--no-upload] [number]
 #
 # The number is by default one more than that of the last private APK in the releases folder, and at least
 # 1000. The version code is 1000 more than it, for the public ones too, which are numbered by GitHub's runs
@@ -21,6 +23,10 @@ set -euo pipefail
 # The key every APK of the fork is signed with. Android refuses an update signed with another one.
 CERT_SHA256="5bbdbd91fe30d8c8a23a36a7e28a876ac44d696ef519189cf9993ead6c7593fd"
 
+# Where the draft is, and the tag it has.
+REPOSITORY="boergens/DictateKeyboard"
+DRAFT="private-hexagon-1"
+
 # Smaller numbers are the public builds'.
 FIRST=1000
 
@@ -31,11 +37,13 @@ releases="${RELEASES:-../releases}"
 signing="${SIGNING:-$HOME/.config/android-keyboard-signing}"
 
 recording=true
+upload=true
 number=""
 for arg in "$@"; do
     case "$arg" in
         --no-recording) recording=false ;;
-        *[!0-9]* | "") die "Usage: tools/build-private.sh [--no-recording] [number]" ;;
+        --no-upload) upload=false ;;
+        *[!0-9]* | "") die "Usage: tools/build-private.sh [--no-recording] [--no-upload] [number]" ;;
         *) number="$arg" ;;
     esac
 done
@@ -87,3 +95,13 @@ cp "$built" "$apk"
 echo
 realpath "$apk"
 [ "$recording" = false ] || echo "It records typing from the start: for your own phone only (--no-recording leaves that out)."
+[ "$upload" = true ] || exit 0
+
+# Published, everybody could have it, so it has to be a draft before and after.
+is_draft() { [ "$(gh release view "$DRAFT" --repo "$REPOSITORY" --json isDraft --jq .isDraft)" = true ]; }
+not_there="The APK is built, but not on GitHub"
+is_draft || die "$not_there: $DRAFT is no draft there, or cannot be asked for."
+gh release upload "$DRAFT" "$apk" --repo "$REPOSITORY" || die "$not_there."
+is_draft || die "LOOK AT $DRAFT: it may be no draft any more, and then everybody can have what is in it."
+echo "For the phone, signed in to GitHub:"
+gh release view "$DRAFT" --repo "$REPOSITORY" --json assets --jq ".assets[] | select(.name == \"$(basename "$apk")\") | .url"
