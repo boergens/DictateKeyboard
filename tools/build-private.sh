@@ -5,6 +5,8 @@
 # on GitHub in a draft of a release, which nobody sees who may not write to the repository: the link it prints
 # at the end opens on the phone, in a browser that is signed in there.
 #
+# The number stands small on the key to the symbols (?123), to see on the phone which build is running.
+#
 # These are for one's own phone. The public ones are built by .github/workflows/fork-build.yml, without
 # the Hexagon's libraries (see app/build.gradle.kts) and without the recording.
 #

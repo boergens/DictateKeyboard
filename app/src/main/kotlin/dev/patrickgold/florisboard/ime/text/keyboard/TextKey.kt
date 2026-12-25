@@ -16,6 +16,7 @@
 
 package dev.patrickgold.florisboard.ime.text.keyboard
 
+import dev.patrickgold.florisboard.BuildConfig
 import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import dev.patrickgold.florisboard.ime.keyboard.AbstractKeyData
 import dev.patrickgold.florisboard.ime.keyboard.ComputingEvaluator
@@ -285,9 +286,20 @@ class TextKey(override val data: AbstractKeyData) : Key(data) {
                 }
             }
         }
+        // Only to be seen, whatever the settings for hints are: a long press has nothing to do with it.
+        if (data.code == KeyCode.VIEW_SYMBOLS && hintedLabel == null) hintedLabel = PrivateBuildNumber
     }
 
     override fun toString(): String {
         return computedData.toString()
     }
 }
+
+/**
+ * The number of a private build (tools/build-private.sh), null in any other. It stands small on the key to the
+ * symbols, so that one look tells which build is running, and whether an update has arrived.
+ */
+private val PrivateBuildNumber = privateBuildNumber(BuildConfig.VERSION_NAME)
+
+internal fun privateBuildNumber(versionName: String): String? =
+    versionName.substringAfter("-private.", "").ifEmpty { null }
