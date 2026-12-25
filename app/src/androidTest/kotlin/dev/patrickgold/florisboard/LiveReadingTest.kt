@@ -92,6 +92,8 @@ class LiveReadingTest : ModelTypingTest(readsLive = true) {
         startsOn = COVER_SCREEN
         instrumentation.runOnMainSync { activity.finish() }
         openKeyboard()
+        // The model is started again along with the keyboard.
+        waitForReading()
         onceUponA()
         type("ti")
         tap(key('n'.code), beside = 0.4f)
@@ -102,12 +104,15 @@ class LiveReadingTest : ModelTypingTest(readsLive = true) {
 
     @Test
     fun goesOnWhenTheModelDies() {
-        type("once")
+        type("onc")
         shell("am crash ${shell("pidof ${context.packageName}:llm")}")
-        type("s")
+        // It takes a moment until the keyboard hears of it. The rest of the word is written as it is typed, and
+        // the word is one that nothing would correct.
+        waitFor("the keyboard to notice") { !nlpManager.reading.isOn }
+        type("e")
         tap(spaceBars().first())
         type("upon")
         tap(spaceBars().first())
-        waitForText("onces upon ")
+        waitForText("once upon ")
     }
 }

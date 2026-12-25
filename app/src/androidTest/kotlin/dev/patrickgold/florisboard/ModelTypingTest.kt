@@ -31,8 +31,11 @@ abstract class ModelTypingTest(private val readsLive: Boolean) : TypingTest() {
         runBlocking { prefs.suggestion.liveReading.set(readsLive) }
         LanguageModelClient.attach(context, LanguageModels.setups(context, LanguageModelChoice.AUTOMATIC, listOf("English")))
         waitFor("the model to be ready, which is now ${LanguageModelClient.state.value}") { LanguageModelClient.isReady }
-        if (readsLive) waitFor("the words to be ready") { nlpManager.reading.isOn }
+        if (readsLive) waitForReading()
     }
+
+    /** The model being ready is not enough: it has to look at all the words first, and until then none is read. */
+    protected fun waitForReading() = waitFor("the words to be ready") { nlpManager.reading.isOn }
 
     @After
     fun removeModel() {
