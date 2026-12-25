@@ -582,7 +582,7 @@ class EditorInstance(context: Context) : AbstractEditorInstance(context) {
     /**
      * Atomically replaces the [deleteBefore] characters right before the cursor with [text] in a single
      * batch edit. Written straight to the InputConnection; the editor resyncs on the following selection
-     * update.
+     * update, or at once if there will be none because the cursor stays where it is.
      *
      * Two callers, for the same reason — the swap has to land in one step:
      *  - real-time dictation finalize (issue #128), so the live preview turns into the finished result
@@ -597,6 +597,7 @@ class EditorInstance(context: Context) : AbstractEditorInstance(context) {
         if (deleteBefore > 0) ic.deleteSurroundingText(deleteBefore, 0)
         if (text.isNotEmpty()) ic.commitText(text, 1)
         ic.endBatchEdit()
+        if (text.isNotEmpty() && text.length == deleteBefore) noteReplaced(text)
         updateLastCommitPosition()
         return true
     }

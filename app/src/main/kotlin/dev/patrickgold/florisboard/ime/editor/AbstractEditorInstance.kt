@@ -491,6 +491,22 @@ abstract class AbstractEditorInstance(context: Context) {
         ic.endBatchEdit()
     }
 
+    /**
+     * Has [activeContent] follow a change that was written past it: [text] stands now where as many other characters
+     * stood before the cursor. The editor says nothing about a change that leaves the cursor where it is, and the
+     * keyboard would go on with the old text, taking a word for right that it has just made wrong.
+     */
+    protected fun noteReplaced(text: String) {
+        // The change before this one may still be on its way.
+        val content = runBlocking { expectedContentQueue.peekNewestOrNull() } ?: activeContent
+        if (activeInfo.isRawInputEditor || !content.selection.isCursorMode || content.textBeforeSelection.length < text.length) return
+        runBlocking {
+            // What was expected before has the old text in it. Without it the editor is asked, if it still answers to that.
+            expectedContentQueue.clear()
+            activeContent = content.generateCopy(textBeforeSelection = content.textBeforeSelection.dropLast(text.length) + text)
+        }
+    }
+
     open fun finalizeComposingText(text: String): Boolean {
         val content = activeContent
         return finalizeComposingText(text, content.composing, content.composingText)

@@ -13,7 +13,12 @@ import org.junit.runner.RunWith
 /** Words read out of all their presses while they are typed, in a real text field. */
 @RunWith(AndroidJUnit4::class)
 class LiveReadingTest : ModelTypingTest(readsLive = true) {
+    private val editorInstance by context.editorInstance()
+
     private fun waitForText(text: String) = waitFor({ "\"$text\", but it is \"${text()}\"" }) { text() == text }
+
+    /** What the keyboard believes to stand before the cursor. */
+    private fun known() = editorInstance.activeContent.textBeforeSelection
 
     private fun onceUponA() {
         for (word in listOf("once", "upon", "a")) {
@@ -45,6 +50,8 @@ class LiveReadingTest : ModelTypingTest(readsLive = true) {
 
         tap(key(KeyCode.DELETE))
         waitForText("once upon a tinr ")
+        // Both words are as long, so the cursor has not moved, and nobody tells the keyboard that the text is another.
+        waitFor({ "the keyboard to know, which takes it for \"${known()}\"" }) { known() == "once upon a tinr " }
         assertTrue(DecisionLog.words.value.first().undone)
         // Taken back once, it is meant.
         repeat(5) { tap(key(KeyCode.DELETE)) }
