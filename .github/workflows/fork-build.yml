@@ -7,6 +7,18 @@ name: Fork build
 on:
   push:
     branches: [fold]
+    # Nothing for what does not get into the app: it would be the same app again, and twenty minutes of
+    # tests for it. GitHub has stopped this fork's workflows once for using too much. The last line that fits a
+    # file decides, and one file that counts is enough.
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!tools/**"
+      # The native libraries are made by these.
+      - "tools/bergamot/**"
+      - "tools/llm/**"
+      - "tools/fetch-sherpa-onnx.sh"
+      - "!**.md"
   pull_request:
     branches: [fold]
   workflow_dispatch:
@@ -234,6 +246,7 @@ jobs:
       - name: Build
         # Android only installs an update whose version code is higher than the installed one, so it
         # counts with the runs instead of being raised by hand.
+        # Private builds begin at 2000 (tools/build-private.sh), so that none of these replaces one.
         run: |
           upstream=$(sed -n 's/^projectVersionName=//p' gradle.properties)
           echo "VERSION=$upstream-fold.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
