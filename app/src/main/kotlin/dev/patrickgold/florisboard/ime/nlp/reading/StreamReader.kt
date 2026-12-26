@@ -52,9 +52,9 @@ internal class StreamReader(
 
     /**
      * Presses as the model gets to see them: log-probabilities for 26 letters each and for the space, and whether it hit
-     * the same key as the one before.
+     * the same key as the one before. What was typed again after it had come out wrong is [meant], small letters included.
      */
-    class Evidence(val letters: FloatArray, val spaces: FloatArray, val again: BooleanArray) { val count: Int get() = again.size }
+    class Evidence(val letters: FloatArray, val spaces: FloatArray, val again: BooleanArray, val meant: BooleanArray) { val count: Int get() = again.size }
 
     override var onChange: () -> Unit = {}
     override var onImproved: (typed: String, before: String, after: String) -> Unit = { _, _, _ -> }
@@ -354,7 +354,11 @@ internal class StreamReader(
                     else -> min(scaled(bar - nearest), -0.01f).takeIf { it > costs.letter } ?: NEVER
                 }
             }
-            return Evidence(letters, spaces, BooleanArray(presses.size) { it > 0 && presses[it].char.equals(presses[it - 1].char, ignoreCase = true) })
+            return Evidence(
+                letters, spaces,
+                again = BooleanArray(presses.size) { it > 0 && presses[it].char.equals(presses[it - 1].char, ignoreCase = true) },
+                meant = BooleanArray(presses.size) { (presses[it].isSure || isTrusted[it]) && presses[it].char.isLowerCase() },
+            )
         }
     }
 }

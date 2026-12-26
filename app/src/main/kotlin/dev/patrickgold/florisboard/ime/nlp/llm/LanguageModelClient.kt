@@ -143,7 +143,7 @@ object LanguageModelClient {
      * What a stream of presses means behind [context], or, unless it [isOver], what it may become ([LanguageModelNative.read]).
      * [before] is what was written earlier. Null when there is no model, or when somebody has asked about more presses since.
      */
-    suspend fun read(before: String, context: String, gone: Int, letters: FloatArray, spaces: FloatArray, again: BooleanArray, isOver: Boolean): Decoded.Answer? =
+    suspend fun read(before: String, context: String, gone: Int, letters: FloatArray, spaces: FloatArray, again: BooleanArray, meant: BooleanArray, isOver: Boolean): Decoded.Answer? =
         ask(if (isOver) LanguageModelProtocol.READ_TO_THE_END else LanguageModelProtocol.READ) {
             putString(LanguageModelProtocol.KEY_BEFORE, before)
             putString(LanguageModelProtocol.KEY_CONTEXT, context)
@@ -151,6 +151,7 @@ object LanguageModelClient {
             putFloatArray(LanguageModelProtocol.KEY_LETTERS, letters)
             putFloatArray(LanguageModelProtocol.KEY_SPACES, spaces)
             putBooleanArray(LanguageModelProtocol.KEY_AGAIN, again)
+            putBooleanArray(LanguageModelProtocol.KEY_MEANT, meant)
         }.await()?.let { answer ->
             val lines = answer.getStringArray(LanguageModelProtocol.KEY_WORDS) ?: return@let null
             Decoded.Answer(lines.mapNotNull(Decoded::of), answer.getInt(LanguageModelProtocol.KEY_RUNS), answer.getLong(LanguageModelProtocol.KEY_MILLIS))

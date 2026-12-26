@@ -80,7 +80,7 @@ class StreamPaceTest {
                 override fun before(context: String) = sentence.getString("before")
                 override suspend fun read(before: String, context: String, gone: Int, presses: StreamReader.Evidence, isOver: Boolean): Decoded.Answer? {
                     val from = SystemClock.elapsedRealtime()
-                    val answer = LanguageModelClient.read(before, context, gone, presses.letters, presses.spaces, presses.again, isOver)
+                    val answer = LanguageModelClient.read(before, context, gone, presses.letters, presses.spaces, presses.again, presses.meant, isOver)
                     if (answer != null) asked += Asked(SystemClock.elapsedRealtime() - from, answer.millis, answer.runs, pressed - gone - presses.count, isOver)
                     return answer
                 }

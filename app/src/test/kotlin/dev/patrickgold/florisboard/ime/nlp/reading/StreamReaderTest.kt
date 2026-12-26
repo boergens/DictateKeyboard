@@ -112,6 +112,8 @@ class StreamReaderTest {
         val (x, y) = EvalKeyboard.centres.getValue('r')
         val sure = StreamReader.evidence(listOf(Press('r', x, y, isSure = true)), EvalKeyboard.layout, Costs())
         assertEquals(-15f, sure.letters['t' - 'a'], "Nothing near by is what it was meant for")
+        val again = StreamReader.evidence(listOf(Press('r', x, y), Press('r', x, y, isSure = true), Press('R', x, y, isSure = true)), EvalKeyboard.layout, Costs())
+        assertEquals(listOf(false, true, false), again.meant.toList(), "A small letter typed again is no capital")
         repeat(4) { assertEquals(1, desk.reader.takeBack()) }
         assertEquals("go ", desk.page.text)
         repeat(3) { desk.reader.takeBack() }

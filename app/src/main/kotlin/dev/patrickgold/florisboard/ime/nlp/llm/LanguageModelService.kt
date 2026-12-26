@@ -157,7 +157,7 @@ class LanguageModelService : Service() {
         val lines = LanguageModelNative.read(
             model, data.getString(LanguageModelProtocol.KEY_BEFORE).orEmpty().toByteArray(), data.getString(LanguageModelProtocol.KEY_CONTEXT).orEmpty().toByteArray(),
             data.getInt(LanguageModelProtocol.KEY_GONE), data.getFloatArray(LanguageModelProtocol.KEY_LETTERS)!!,
-            data.getFloatArray(LanguageModelProtocol.KEY_SPACES)!!, data.getBooleanArray(LanguageModelProtocol.KEY_AGAIN)!!, isOver, TEXTS, BEAM,
+            data.getFloatArray(LanguageModelProtocol.KEY_SPACES)!!, data.getBooleanArray(LanguageModelProtocol.KEY_AGAIN)!!, data.getBooleanArray(LanguageModelProtocol.KEY_MEANT)!!, isOver, TEXTS, BEAM,
         ).map { it.toString(Charsets.UTF_8) }
         reply.putInt(LanguageModelProtocol.KEY_RUNS, lines[0].toInt())
         reply.putStringArray(LanguageModelProtocol.KEY_WORDS, lines.drop(1).toTypedArray())
@@ -212,6 +212,7 @@ internal object LanguageModelProtocol {
     const val KEY_LETTERS = "letters"
     const val KEY_SPACES = "spaces"
     const val KEY_AGAIN = "again"
+    const val KEY_MEANT = "meant"
     const val KEY_RUNS = "runs"
     const val KEY_WORDS = "words"
     const val KEY_EVIDENCE = "evidence"

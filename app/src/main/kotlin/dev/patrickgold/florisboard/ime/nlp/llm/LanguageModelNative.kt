@@ -59,14 +59,14 @@ internal object LanguageModelNative {
     /**
      * The texts that explain a stream of presses best behind [context], spelled by the model alone, with what was written
      * earlier [before] it. [letters] holds 26 numbers for every press, how likely it was meant for each letter, [spaces] the
-     * same for the space bar, and [again] whether it hit the same key as the one before. To be asked again with every press:
+     * same for the space bar, and [again] whether it hit the same key as the one before, [meant] whether it was typed again after it had come out wrong. To be asked again with every press:
      * the model goes on from the last time. [gone] is how many presses have gone over into the context since the stream
      * began. While more presses are to come ([isOver] false) it is what they may become. First how often the model was run,
      * then a line for each text: [Decoded.of] reads it.
      */
     @JvmStatic external fun read(
         model: Long, before: ByteArray, context: ByteArray, gone: Int, letters: FloatArray, spaces: FloatArray, again: BooleanArray,
-        isOver: Boolean, count: Int, beam: Int,
+        meant: BooleanArray, isOver: Boolean, count: Int, beam: Int,
     ): Array<ByteArray>
 
     /** Finds out what the next press will need, before it comes. */

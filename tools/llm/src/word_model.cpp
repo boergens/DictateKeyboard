@@ -139,6 +139,7 @@ struct Stream {
     struct Reading {
         std::vector<llama_token> tokens;
         std::vector<float> likely;       // each of them
+        std::vector<float> marks;        // and what its capitals cost
         std::string text;
         float model = 0, capitals = 0;
         Alignment at;
@@ -1005,13 +1006,14 @@ std::vector<WordModel::Decoded> WordModel::read(const std::string & before, cons
         for (int i = from; i <= to; i++) { const float v = a.now[i] - AHEAD * i; if (v >= best) { best = v; at = i; } }
         return at;
     };
-    const auto capitals = [&](const std::string & text, bool isBeginning) {
+    const auto capitals = [&](const std::string & text, bool isBeginning, int press) {
+        const bool isMeant = press >= 0 && press < (int) presses.isMeant.size() && presses.isMeant[press];
         float cost = 0;
         const size_t first = text[0] == ' ' ? 1 : 0;
         for (size_t i = 0; i < text.size(); i++) {
             const auto c = (unsigned char) text[i];
             const bool isCapital = (c >= 'A' && c <= 'Z') || (c == 0xC3 && i + 1 < text.size() && (unsigned char) text[i + 1] < 0x9F);
-            if (isCapital) cost += (isBeginning || first == 1) && i == first ? presses.capital : presses.innerCapital;
+            if (isCapital) cost += isMeant ? -100 : (isBeginning || first == 1) && i == first ? presses.capital : presses.innerCapital;
         }
         return cost;
     };
@@ -1049,7 +1051,8 @@ std::vector<WordModel::Decoded> WordModel::read(const std::string & before, cons
                 r.text = r.text.substr(text.size() + 1);
                 r.model = 0;
                 r.capitals = 0;
-                for (size_t k = 0; k < r.tokens.size(); k++) { r.model += r.likely[k]; r.capitals += capitals(m.pieces[r.tokens[k]], k == 0); }
+                r.marks.erase(r.marks.begin(), r.marks.begin() + head_.size());
+                for (size_t k = 0; k < r.tokens.size(); k++) { r.model += r.likely[k]; r.capitals += r.marks[k]; }
                 reached[i - left].push_back(std::move(r));
             }
             std::map<std::vector<llama_token>, Stream::Next> next;
@@ -1106,6 +1109,7 @@ std::vector<WordModel::Decoded> WordModel::read(const std::string & before, cons
         for (int most = same + 1; most < n; most++) {
             fewer.letters.assign(presses.letters.begin(), presses.letters.begin() + most);
             fewer.spaces.assign(presses.spaces.begin(), presses.spaces.begin() + std::min((size_t) most, presses.spaces.size()));
+            fewer.isMeant.assign(presses.isMeant.begin(), presses.isMeant.begin() + std::min((size_t) most, presses.isMeant.size()));
             fewer.isAgain.assign(presses.isAgain.begin(), presses.isAgain.begin() + std::min((size_t) most, presses.isAgain.size()));
             int more = 0;
             read(before, context, gone, fewer, 1, beam, &more);
@@ -1156,7 +1160,8 @@ std::vector<WordModel::Decoded> WordModel::read(const std::string & before, cons
         const float so = presses.trust * from.model + from.capitals;
         const auto totalBar = [&] { return std::max((int) totals.size() < count ? NEVER : totals.top(), bestTotal - WIDTH); };
         const auto readingBar = [&] { return std::max(bestHope - WIDTH, (int) s.reached[n].size() >= beam ? s.reached[n].back().score : NEVER); };
-        const auto walk = [&](const auto & self, int node, const Alignment & a, float covered, int coveredBy) -> void {
+        // [press] is the one that the first letter of the piece was typed with.
+        const auto walk = [&](const auto & self, int node, int press, const Alignment & a, float covered, int coveredBy) -> void {
             if (a.now[n] > covered) { covered = a.now[n]; coveredBy = a.letters; }
             const auto & pieces = trie.nodes[node].pieces;
             if (!pieces.empty()) {
@@ -1168,16 +1173,17 @@ std::vector<WordModel::Decoded> WordModel::read(const std::string & before, cons
                     const bool isReading = isNew && value + a.now[at] > readingBar();
                     if (!isAnswer && !isReading) continue;
                     const std::string piece = from.tokens.empty() && m.pieces[t][0] == ' ' ? m.pieces[t].substr(1) : m.pieces[t];
-                    const float cost = capitals(piece, from.tokens.empty());
+                    const float cost = capitals(piece, from.tokens.empty(), press);
                     if (isAnswer && value + cost + covered > totalBar()) {
                         Foretold f { from.text + piece, value + cost + covered, covered + from.capitals + cost, from.model + likelihood, from.tokens, coveredBy };
                         f.tokens.push_back(t);
                         foretell(std::move(f));
                     }
                     if (!isReading) continue;
-                    Stream::Reading r { from.tokens, from.likely, from.text + piece, from.model + likelihood, from.capitals + cost, a, value + cost + a.now[at] };
+                    Stream::Reading r { from.tokens, from.likely, from.marks, from.text + piece, from.model + likelihood, from.capitals + cost, a, value + cost + a.now[at] };
                     r.tokens.push_back(t);
                     r.likely.push_back(likelihood);
+                    r.marks.push_back(cost);
                     auto & there = s.reached[at];
                     const auto twin = std::find_if(there.begin(), there.end(), [&](const auto & o) { return o.text == r.text; });
                     if (twin != there.end()) { if (twin->score >= r.score) continue; there.erase(twin); }
@@ -1204,10 +1210,10 @@ std::vector<WordModel::Decoded> WordModel::read(const std::string & before, cons
                 const Alignment b = step(a, k);
                 // What explains all presses already is an answer whatever follows. As a reading it only gets worse by that.
                 const float most = reach(b, trie.height[next]);
-                if ((!isOver && likeliest + std::max(covered, most) > totalBar()) || likeliest + most > readingBar()) self(self, next, b, covered, coveredBy);
+                if ((!isOver && likeliest + std::max(covered, most) > totalBar()) || likeliest + most > readingBar()) self(self, next, node == 0 ? place(b) - 1 : press, b, covered, coveredBy);
             }
         };
-        walk(walk, 0, start, start.now[n], start.letters);
+        walk(walk, 0, done, start, start.now[n], start.letters);
     };
     const auto growRoot = [&] {
         if (!s.isRootKnown) {

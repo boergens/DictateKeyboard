@@ -261,7 +261,7 @@ JNI(void, setConversation)(JNIEnv * env, jclass, jlong handle, jbyteArray before
 // [spaces] one. First comes how often the model was run, then a line for every text, best first: the text, as much of it as
 // was pressed, its score, the parts of the fingers and of the model in it, which character each press stands for, with
 // spaces between them, and its pieces, all with tabs between them.
-JNI(jobjectArray, read)(JNIEnv * env, jclass, jlong handle, jbyteArray before, jbyteArray context, jint gone, jfloatArray letters, jfloatArray spaces, jbooleanArray again, jboolean isOver, jint count, jint beam) {
+JNI(jobjectArray, read)(JNIEnv * env, jclass, jlong handle, jbyteArray before, jbyteArray context, jint gone, jfloatArray letters, jfloatArray spaces, jbooleanArray again, jbooleanArray meant, jboolean isOver, jint count, jint beam) {
     return guarded<jobjectArray>(env, nullptr, [&] {
         WordModel::Presses presses;
         std::vector<float> flat(env->GetArrayLength(letters));
@@ -270,7 +270,10 @@ JNI(jobjectArray, read)(JNIEnv * env, jclass, jlong handle, jbyteArray before, j
         env->GetBooleanArrayRegion(again, 0, (jsize) repeats.size(), repeats.data());
         presses.spaces.resize(env->GetArrayLength(spaces));
         env->GetFloatArrayRegion(spaces, 0, (jsize) presses.spaces.size(), presses.spaces.data());
-        if (flat.size() != 26 * repeats.size() || presses.spaces.size() != repeats.size()) throw std::runtime_error("26 letters and a space per press");
+        std::vector<jboolean> sure(env->GetArrayLength(meant));
+        env->GetBooleanArrayRegion(meant, 0, (jsize) sure.size(), sure.data());
+        presses.isMeant.assign(sure.begin(), sure.end());
+        if (flat.size() != 26 * repeats.size() || presses.spaces.size() != repeats.size() || sure.size() != repeats.size()) throw std::runtime_error("26 letters and a space per press");
         presses.letters.resize(repeats.size());
         for (size_t i = 0; i < flat.size(); i++) presses.letters[i / 26][i % 26] = flat[i];
         presses.isAgain.assign(repeats.begin(), repeats.end());

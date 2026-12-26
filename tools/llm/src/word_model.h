@@ -71,6 +71,7 @@ public:
         std::vector<std::array<float, 26>> letters;
         std::vector<char> isAgain;   // whether the press hit the same key as the one before it
         std::vector<float> spaces;   // how likely it was meant for the space bar, 0 if that was hit; empty if there are no spaces
+        std::vector<char> isMeant;   // whether it was typed again after it had come out wrong: a small letter is one then
         float missed = -8, missedDouble = -6, extra = -9, doubled = -6, swapped = -7;
         float trust = 0.8f;          // how much of the model's own opinion counts
         // A capital nobody typed. The first one costs nothing, German wants them; "PARTY" is only ever the model's idea.

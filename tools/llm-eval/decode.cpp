@@ -63,6 +63,9 @@ int main(int argc, char ** argv) {
                 if (isSpace) for (int k = 0; k < 26; k++) presses.letters.back()[k] = std::max(change - std::max(distance(k) - dy * dy, 0.0f) / (2 * scatter), letter);
             }
             presses.isAgain.push_back(i > 0 && typed[i] == typed[i - 1]);
+            // The last so many were typed again.
+            presses.isMeant.push_back((int) (typed.size() - i) <= in.value("meant", 0));
+            if (presses.isMeant.back()) { for (int k = 0; k < 26; k++) presses.letters.back()[k] = typed[i] == 'a' + k ? 0 : -15; if (!presses.spaces.empty() && typed[i] != ' ') presses.spaces.back() = -1e9f; }
         }
         const double t0 = now();
         if (!in.value("stream", false)) model.setContext(in.value("before", ""), in["text"]);

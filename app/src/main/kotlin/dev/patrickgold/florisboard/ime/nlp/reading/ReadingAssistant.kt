@@ -66,7 +66,7 @@ class ReadingAssistant(private val context: Context) {
             override fun before(context: String) = this@ReadingAssistant.before(context)
             override suspend fun read(before: String, context: String, gone: Int, presses: StreamReader.Evidence, isOver: Boolean): Decoded.Answer? {
                 TypingRecorder.asked(presses.count, isOver)
-                val answer = LanguageModelClient.read(before, context, gone, presses.letters, presses.spaces, presses.again, isOver)
+                val answer = LanguageModelClient.read(before, context, gone, presses.letters, presses.spaces, presses.again, presses.meant, isOver)
                 TypingRecorder.answered(presses.count, isOver, answer)
                 return answer
             }
@@ -183,8 +183,9 @@ class ReadingAssistant(private val context: Context) {
     private fun placeIn(content: EditorContent): String? {
         if (content.composingText.isNotEmpty() || !content.selection.isCursorMode) return null
         val before = content.textBeforeSelection
-        // Behind anything else a letter goes on with what is there: an address, a number, half a word.
-        val isFree = before.isEmpty() || before.last().isWhitespace() || before.last() in OPENING || content.phantomSpacePending
+        // Behind anything else a letter goes on with what is there: an address, a number, half a word. Not behind a comma and
+        // the like, where only the space is missing.
+        val isFree = before.isEmpty() || before.last().isWhitespace() || before.last() in OPENING || before.last() in PAUSES || content.phantomSpacePending
         if (!isFree || content.textAfterSelection.firstOrNull()?.isLetterOrDigit() == true) return null
         return window.of(before)
     }
@@ -233,6 +234,7 @@ class ReadingAssistant(private val context: Context) {
 
     private companion object {
         const val TAG = "ReadingAssistant"
+        const val PAUSES = ",;!?…"
         const val OPENING = "([{\"„“«‹¿¡-–—"
     }
 }

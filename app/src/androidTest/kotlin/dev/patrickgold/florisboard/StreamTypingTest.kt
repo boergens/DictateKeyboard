@@ -91,6 +91,16 @@ class StreamTypingTest : StreamTyping(STORIES) {
     }
 
     @Test
+    fun readsWhatComesRightBehindAComma() {
+        write("once")
+        tap(key(','.code))
+        write("upon")
+        waitFor("what is behind the comma to be read") { nlpManager.reading.isStreaming }
+        write("_a time")
+        waitForText("once,upon a time")
+    }
+
+    @Test
     fun goesOnWhenTheModelDies() {
         write("once up")
         shell("am crash ${shell("pidof ${context.packageName}:llm")}")
