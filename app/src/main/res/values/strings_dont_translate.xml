@@ -68,7 +68,7 @@
     <string name="live_reading__enabled" translatable="false">Reconsider the word at every press</string>
     <string name="live_reading__enabled_summary" translatable="false">Keeps every press as it was and always shows the likeliest word for all of them together, so letters may change while you type. A word is settled when you begin the next one.</string>
     <string name="model_alone__enabled" translatable="false">Let the model read by itself</string>
-    <string name="model_alone__enabled_summary" translatable="false">No dictionary and no language setting: the model gets to see where your fingers landed and spells the word. It is asked at every key, so it needs a phone that runs it fast.</string>
+    <string name="model_alone__enabled_summary" translatable="false">No dictionary and no language setting: the model gets to see where your fingers landed and finds the text, spaces included. What your last 20 touches wrote may still change. It is asked at every key, so it needs a phone that runs it fast.</string>
     <string name="conversation__enabled" translatable="false">Keep the conversation in mind</string>
     <string name="conversation__enabled_summary" translatable="false">The model sees what you wrote lately in the same app. It is kept in memory only, never from password fields or incognito mode, and forgotten after an hour.</string>
     <string name="writer_note__title" translatable="false">About how you write</string>

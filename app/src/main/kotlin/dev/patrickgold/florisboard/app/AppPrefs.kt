@@ -1815,7 +1815,7 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
             key = "suggestion__live_reading",
             default = true,
         )
-        // The model reads the words by itself, out of the presses, without a dictionary (ModelReader). As it has to be asked
+        // The model reads the words by itself, out of the presses, without a dictionary (StreamReader). As it has to be asked
         // at every press, it takes a phone that runs it fast: -PprojectModelAlone=true makes it the default.
         val readByModelAlone = boolean(
             key = "suggestion__read_by_model_alone",

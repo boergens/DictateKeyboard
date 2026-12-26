@@ -16,7 +16,7 @@ import org.junit.Before
  * Typing with a language model at work. The model is one of a megabyte that has only read children's stories,
  * put where the app expects a real one, so what it is asked about is how those begin.
  */
-abstract class ModelTypingTest(private val readsLive: Boolean) : TypingTest() {
+abstract class ModelTypingTest(private val readsLive: Boolean, private val model: String = STORIES) : TypingTest() {
     protected val nlpManager by context.nlpManager()
     protected val prefs by FlorisPreferenceStore
     private val file = LanguageModels.file(context, LanguageModels.QWEN)
@@ -24,11 +24,15 @@ abstract class ModelTypingTest(private val readsLive: Boolean) : TypingTest() {
     @Before
     fun loadModel() {
         file.parentFile?.mkdirs()
-        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("cat $MODEL"))
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("cat $model"))
             .use { input -> file.outputStream().use { input.copyTo(it) } }
-        assumeTrue("$MODEL is not there", file.length() > 1_000_000)
+        assumeTrue("$model is not there", file.length() > 1_000_000)
         // The keyboard opened before there was a model.
-        runBlocking { prefs.suggestion.liveReading.set(readsLive) }
+        runBlocking {
+            prefs.suggestion.liveReading.set(readsLive)
+            // A run that was cut off may have left it on.
+            prefs.suggestion.readByModelAlone.set(false)
+        }
         LanguageModelClient.attach(context, LanguageModels.setups(context, LanguageModelChoice.AUTOMATIC, listOf("English")))
         waitFor("the model to be ready, which is now ${LanguageModelClient.state.value}") { LanguageModelClient.isReady }
         if (readsLive) waitForReading()
@@ -55,7 +59,7 @@ abstract class ModelTypingTest(private val readsLive: Boolean) : TypingTest() {
         return instrumentation.uiAutomation.rootInActiveWindow?.let(::find)
     }
 
-    private companion object {
-        const val MODEL = "/data/local/tmp/stories260K.gguf"
+    protected companion object {
+        const val STORIES = "/data/local/tmp/stories260K.gguf"
     }
 }

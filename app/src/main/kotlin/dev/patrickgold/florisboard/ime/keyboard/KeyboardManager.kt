@@ -1571,22 +1571,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         lastWordCorrection = pendingAutoCorrection
     }
 
-    /**
-     * Handles a [KeyCode.SPACE] event. Also handles the auto-correction of two space taps if
-     * enabled by the user.
-     */
-    private fun handleSpace(data: KeyData) {
-        // Before the auto-commit candidate: otherwise autocorrect replaces the shortcut with a "better"
-        // word and there is nothing left to recognise (issue #283).
-        if (expandSnippet(KeyCode.SPACE.toChar().toString())) return
-        // Read while the word is still composing; applied below, once the correction path has had its
-        // say and declined (issue #333).
-        val standaloneCapitalization = pendingStandaloneCapitalization()
-        val candidate = endOfWord(bySpace = true)
-        if (reportSituation(candidate)) return
-        if (candidate == null) {
-            applyStandaloneCapitalization(standaloneCapitalization)
-        }
+    private fun switchToCharactersAfterSpace() {
         if (prefs.keyboard.spaceBarSwitchesToCharacters.get()) {
             when (activeState.keyboardMode) {
                 KeyboardMode.NUMERIC_ADVANCED,
@@ -1597,6 +1582,10 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
                 else -> { /* Do nothing */ }
             }
         }
+    }
+
+    /** Turns the second of two spaces in a row into the end of a sentence, if the user wants that. */
+    private fun endSentenceByDoubleSpace(data: KeyData): Boolean {
         if (prefs.correction.doubleSpacePeriod.get()) {
             if (inputEventDispatcher.isConsecutiveUp(data)) {
                 // Both halves from the active language's punctuation rule (issue #333): the set that
@@ -1604,14 +1593,46 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
                 val terminators = nlpManager.getActivePunctuationRule().symbolsTerminatingSentence
                 val text = editorInstance.run { activeContent.getTextBeforeCursor(2) }
                 if (DoubleSpace.triggersOn(text, terminators)) {
+                    nlpManager.reading.finish(bySpace = false)
                     editorInstance.deleteBackwards(OperationUnit.CHARACTERS)
                     editorInstance.commitText(
                         DoubleSpace.replacementFor(prefs.correction.doubleSpaceAction.get(), terminators),
                     )
-                    return
+                    return true
                 }
             }
         }
+        return false
+    }
+
+    /**
+     * Handles a [KeyCode.SPACE] event. Also handles the auto-correction of two space taps if
+     * enabled by the user.
+     */
+    private fun handleSpace(data: KeyData) {
+        // Before the auto-commit candidate: otherwise autocorrect replaces the shortcut with a "better"
+        // word and there is nothing left to recognise (issue #283).
+        if (expandSnippet(KeyCode.SPACE.toChar().toString())) return
+        if (nlpManager.reading.isStreaming) {
+            switchToCharactersAfterSpace()
+            if (endSentenceByDoubleSpace(data)) return
+            // A press like any other: where words end is for the model to say.
+            if (nlpManager.reading.pressSpace()) {
+                lastWordCorrection = null
+                TouchTrace.reset()
+                return
+            }
+        }
+        // Read while the word is still composing; applied below, once the correction path has had its
+        // say and declined (issue #333).
+        val standaloneCapitalization = pendingStandaloneCapitalization()
+        val candidate = endOfWord(bySpace = true)
+        if (reportSituation(candidate)) return
+        if (candidate == null) {
+            applyStandaloneCapitalization(standaloneCapitalization)
+        }
+        switchToCharactersAfterSpace()
+        if (endSentenceByDoubleSpace(data)) return
         // TODO: this is whether we commit space after selecting candidate. Should be determined by SuggestionProvider
         if (!subtypeManager.activeSubtype.primaryLocale.supportsAutoSpace &&
                 candidate != null) { /* Do nothing */ } else {

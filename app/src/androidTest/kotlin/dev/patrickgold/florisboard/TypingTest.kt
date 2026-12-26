@@ -84,13 +84,14 @@ abstract class TypingTest {
 
     /**
      * Presses a key in the middle, at the place on the screen where it is drawn, or so many widths of a key
-     * beside it. The finger covers an upright oval, a little turned as a right thumb's would be.
+     * beside it and of its heights [below] it. The finger covers an upright oval, a little turned as a right thumb's
+     * would be.
      */
-    protected fun tap(key: TextKey, beside: Float = 0f) {
+    protected fun tap(key: TextKey, beside: Float = 0f, below: Float = 0f) {
         val width = key.visibleBounds.width
         val finger = MotionEvent.PointerCoords().apply {
             x = origin.x + key.visibleBounds.center.x + beside * width
-            y = origin.y + key.visibleBounds.center.y
+            y = origin.y + key.visibleBounds.center.y + below * key.visibleBounds.height
             pressure = 1f
             size = 0.1f
             touchMajor = FINGER_LENGTH * width

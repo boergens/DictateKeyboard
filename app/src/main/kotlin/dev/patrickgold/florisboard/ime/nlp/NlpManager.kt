@@ -464,7 +464,7 @@ class NlpManager(context: Context) {
     }
 
     /** Whether words are read out of the presses in this field. */
-    fun mayRead(): Boolean = languageModelMayHelp()
+    fun mayRead(): Boolean = languageModelMayHelp() && editorInstance.allowsSuggestions()
 
     /** What the engine suggests for a word, or for the next one. Shown behind the reader's offers. */
     @Volatile

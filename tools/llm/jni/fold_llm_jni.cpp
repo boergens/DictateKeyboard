@@ -257,23 +257,27 @@ JNI(void, setConversation)(JNIEnv * env, jclass, jlong handle, jbyteArray before
     guarded<int>(env, 0, [&] { model(handle).setContext(fromBytes(env, before), fromBytes(env, text)); return 0; });
 }
 
-// The words that explain the presses best (WordModel::decode). [letters] holds 26 log-probabilities for every press.
-// First comes how often the model was run, then a line for every word, best first: the word, as much of it as was
-// pressed, its score, the parts of the fingers and of the model in it, and its pieces, all with tabs between them.
-JNI(jobjectArray, decode)(JNIEnv * env, jclass, jlong handle, jfloatArray letters, jbooleanArray again, jboolean isOver, jint count, jint beam) {
+// The texts that explain a stream of presses best (WordModel::read). [letters] holds 26 log-probabilities for every press,
+// [spaces] one. First comes how often the model was run, then a line for every text, best first: the text, as much of it as
+// was pressed, its score, the parts of the fingers and of the model in it, which character each press stands for, with
+// spaces between them, and its pieces, all with tabs between them.
+JNI(jobjectArray, read)(JNIEnv * env, jclass, jlong handle, jbyteArray before, jbyteArray context, jint gone, jfloatArray letters, jfloatArray spaces, jbooleanArray again, jboolean isOver, jint count, jint beam) {
     return guarded<jobjectArray>(env, nullptr, [&] {
         WordModel::Presses presses;
         std::vector<float> flat(env->GetArrayLength(letters));
         env->GetFloatArrayRegion(letters, 0, (jsize) flat.size(), flat.data());
         std::vector<jboolean> repeats(env->GetArrayLength(again));
         env->GetBooleanArrayRegion(again, 0, (jsize) repeats.size(), repeats.data());
-        if (flat.size() != 26 * repeats.size()) throw std::runtime_error("26 letters per press");
+        presses.spaces.resize(env->GetArrayLength(spaces));
+        env->GetFloatArrayRegion(spaces, 0, (jsize) presses.spaces.size(), presses.spaces.data());
+        if (flat.size() != 26 * repeats.size() || presses.spaces.size() != repeats.size()) throw std::runtime_error("26 letters and a space per press");
         presses.letters.resize(repeats.size());
         for (size_t i = 0; i < flat.size(); i++) presses.letters[i / 26][i % 26] = flat[i];
         presses.isAgain.assign(repeats.begin(), repeats.end());
+        presses.noSpace = -8;
         int runs = 0;
-        const auto words = model(handle).decode(presses, count, beam, &runs, isOver);
-        jobjectArray out = env->NewObjectArray(static_cast<jsize>(words.size() + 1), env->FindClass("[B"), nullptr);
+        const auto texts = model(handle).read(fromBytes(env, before), fromBytes(env, context), gone, presses, count, beam, &runs, isOver);
+        jobjectArray out = env->NewObjectArray(static_cast<jsize>(texts.size() + 1), env->FindClass("[B"), nullptr);
         const auto put = [&](size_t i, const std::string & text) {
             jbyteArray line = toBytes(env, text);
             env->SetObjectArrayElement(out, static_cast<jsize>(i), line);
@@ -281,14 +285,19 @@ JNI(jobjectArray, decode)(JNIEnv * env, jclass, jlong handle, jfloatArray letter
         };
         if (out == nullptr) return out;
         put(0, std::to_string(runs));
-        for (size_t i = 0; i < words.size(); i++) {
-            std::string line = words[i].text + "\t" + words[i].begun + "\t" + std::to_string(words[i].total) + "\t"
-                + std::to_string(words[i].fingers) + "\t" + std::to_string(words[i].model);
-            for (const std::string & piece : words[i].pieces) line += "\t" + piece;
+        for (size_t i = 0; i < texts.size(); i++) {
+            std::string line = texts[i].text + "\t" + texts[i].begun + "\t" + std::to_string(texts[i].total) + "\t"
+                + std::to_string(texts[i].fingers) + "\t" + std::to_string(texts[i].model) + "\t";
+            for (size_t k = 0; k < texts[i].places.size(); k++) line += (k > 0 ? " " : "") + std::to_string(texts[i].places[k]);
+            for (const std::string & piece : texts[i].pieces) line += "\t" + piece;
             put(i + 1, line);
         }
         return out;
     });
+}
+
+JNI(jboolean, readAhead)(JNIEnv * env, jclass, jlong handle) {
+    return guarded<jboolean>(env, JNI_FALSE, [&] { return (jboolean) model(handle).readAhead(); });
 }
 
 JNI(jobjectArray, predict)(JNIEnv * env, jclass, jlong handle, jint count, jint paths, jint steps) {

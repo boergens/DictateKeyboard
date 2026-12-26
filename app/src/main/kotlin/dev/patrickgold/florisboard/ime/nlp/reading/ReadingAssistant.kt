@@ -52,12 +52,21 @@ class ReadingAssistant(private val context: Context) {
     private fun before(text: String): String =
         if (prefs.suggestion.rememberConversation.get()) conversations.before(editorInstance.activeInfo.packageName, text) else ""
 
-    private val byModel = ModelReader(
-        editor = editor,
-        model = object : ModelReader.Model {
-            override suspend fun decode(context: String, presses: ModelReader.Evidence, isOver: Boolean): Decoded.Answer? {
+    private val byModel = StreamReader(
+        editor = object : StreamReader.Editor {
+            override val text: String? get() = editorInstance.activeContent.takeIf { it.selection.isCursorMode }?.textBeforeSelection
+            override fun append(text: String) { if (text == " ") editorInstance.commitText(text) else editorInstance.commitChar(text) }
+            override fun replace(old: String, new: String): Boolean {
+                // Only what is different, back to where that word begins: the less is touched, the less there is to see.
+                val same = (old.commonPrefixWith(new).lastIndexOf(' ') + 1).takeIf { it < old.length } ?: (old.trimEnd().lastIndexOf(' ') + 1)
+                return old == new || editorInstance.rewriteWords(old.substring(same), new.substring(same))
+            }
+        },
+        model = object : StreamReader.Model {
+            override fun before(context: String) = this@ReadingAssistant.before(context)
+            override suspend fun read(before: String, context: String, gone: Int, presses: StreamReader.Evidence, isOver: Boolean): Decoded.Answer? {
                 TypingRecorder.asked(presses.count, isOver)
-                val answer = LanguageModelClient.decode(before(context), context, presses.letters, presses.again, isOver)
+                val answer = LanguageModelClient.read(before, context, gone, presses.letters, presses.spaces, presses.again, isOver)
                 TypingRecorder.answered(presses.count, isOver, answer)
                 return answer
             }
@@ -203,6 +212,12 @@ class ReadingAssistant(private val context: Context) {
         val place = if (mayBegin && isPlain) placeIn(editorInstance.activeContent) else null
         return reader.press(char, point[0], point[1], layout, place, TouchTrace.lastTime(), TouchTrace.lastContact())
     }
+
+    /** Whether a stream of presses is being read, in which the space bar is a key like the others. */
+    val isStreaming: Boolean get() = isAlone && isOn && byModel.isReading
+
+    /** The space bar has been pressed and is a press like the others. False if it is to end a word instead. */
+    fun pressSpace(): Boolean = isStreaming && byModel.space(spacePress() ?: Press(' '))
 
     /** The word at the cursor ends, [bySpace] or by another key that is still the last one pressed; null if it is not read here. */
     internal fun finish(bySpace: Boolean): LiveReader.Ending? = reader.finish(if (bySpace) spacePress() else null)

@@ -300,9 +300,12 @@ abstract class AbstractEditorInstance(context: Context) {
     protected open fun determinePhantomSpacePending(): Boolean = false
 
     protected open fun shouldDetermineComposingRegion(editorInfo: FlorisEditorInfo): Boolean {
-        return editorInfo.isRichInputEditor &&
-            (!editorInfo.inputAttributes.flagTextNoSuggestions || ignoresNoSuggestionsFlag(editorInfo))
+        return allowsSuggestions(editorInfo)
     }
+
+    /** Whether the app leaves it to the keyboard to suggest and correct words here, or the user does not care. */
+    fun allowsSuggestions(editorInfo: FlorisEditorInfo = activeInfo): Boolean = editorInfo.isRichInputEditor &&
+        (!editorInfo.inputAttributes.flagTextNoSuggestions || ignoresNoSuggestionsFlag(editorInfo))
 
     /**
      * Whether an editor's request to suppress suggestions may be disregarded (issue #296).

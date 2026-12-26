@@ -340,7 +340,7 @@ down, move, up, cancel
 key     A key has done what it does; "text" is the end of the text before the cursor since then. -7 deletes.
 word    A word has ended. "typed" on the keys, "result" in the text; "presses": [x, y in widths of a key, haste, time];
         "choices": [word, surprise, what of it is due to the fingers, what to the speed]; "gap" the usual time between presses.
-ask     The language model is asked what so many "presses" of the word may mean, or do mean if it is "over".
+ask     The language model is asked what so many "presses", the last ones that are open to change, may mean, or do mean if it is "over".
 answer  What came back: "words": [word, as much of it as was pressed, score, what of it is due to the fingers and to the
         sentence, [its pieces]]; "runs": how often the model was run for it, "ms": how long that took.
 unread  A word that was not read that way has ended: "from" what was typed "to" what became of it.

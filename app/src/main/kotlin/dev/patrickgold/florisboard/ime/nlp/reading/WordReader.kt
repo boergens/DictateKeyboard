@@ -3,7 +3,7 @@ package dev.patrickgold.florisboard.ime.nlp.reading
 import dev.patrickgold.florisboard.ime.nlp.latin.KeyProximityInfo
 import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
 
-/** Reads words out of presses while they are typed: with a dictionary ([LiveReader]), or with a language model alone ([ModelReader]). */
+/** Reads words out of presses while they are typed: with a dictionary ([LiveReader]), or with a language model alone ([StreamReader]). */
 internal interface WordReader {
     /** Tells whoever shows suggestions that there are other ones. */
     var onChange: () -> Unit

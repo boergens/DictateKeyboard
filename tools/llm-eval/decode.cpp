@@ -65,15 +65,18 @@ int main(int argc, char ** argv) {
             presses.isAgain.push_back(i > 0 && typed[i] == typed[i - 1]);
         }
         const double t0 = now();
-        model.setContext(in.value("before", ""), in["text"]);
+        if (!in.value("stream", false)) model.setContext(in.value("before", ""), in["text"]);
         const double t1 = now();
         int ran = 0;
-        const auto words = in.value("stream", false) ? model.read(presses, 6, beam, &ran) : model.decode(presses, 6, beam, &ran, !in.value("open", false));
+        const bool isStream = in.value("stream", false);
+        const auto words = isStream ? model.read(in.value("before", ""), in["text"], in.value("gone", 0), presses, 6, beam, &ran, !in.value("open", false)) : model.decode(presses, 6, beam, &ran, !in.value("open", false));
         const double t2 = now();
         reading += t1 - t0; decoding += t2 - t1; runs += ran;
         json out = json::array();
-        for (const auto & w : words) out.push_back({ w.text, w.total, w.fingers, w.model, w.pieces, w.begun });
-        std::cout << json{{"words", out}, {"runs", ran}, {"ms", t2 - t1}}.dump(-1, ' ', false, json::error_handler_t::replace) << std::endl;
+        for (const auto & w : words) out.push_back({ w.text, w.total, w.fingers, w.model, w.pieces, w.begun, w.places });
+        const double t3 = now();
+        const bool isAhead = isStream && model.readAhead();
+        std::cout << json{{"words", out}, {"runs", ran}, {"ms", t2 - t1}, {"ahead", isAhead ? now() - t3 : 0}}.dump(-1, ' ', false, json::error_handler_t::replace) << std::endl;
     }
     std::cerr << lines << " words; ms each: reading " << reading / lines << ", decoding " << decoding / lines << " in " << (double) runs / lines << " runs\n";
 }

@@ -85,6 +85,7 @@ public:
         float total, fingers, model;
         std::vector<std::string> pieces;
         std::string begun;           // as much of the text as the presses account for
+        std::vector<int> places;     // see read()
     };
 
     // Spells the words that explain the presses best, piece by piece: every piece of the model's vocabulary is held
@@ -97,7 +98,18 @@ public:
     // The same for a stream of presses, whose words nobody has told apart: the space bar is a key like the others, to be hit
     // and missed like them (Presses::spaces). It goes from press to press and keeps the [beam] best readings of each
     // beginning, so that only what has come equally far is compared.
-    std::vector<Decoded> read(const Presses & presses, int count, int beam = 8, int * runs = nullptr);
+    //
+    // To be asked again with every press: it goes on from what it knows. [context] is what stands before the first press.
+    // When the text gets too long to be kept open, its first words go there, and [gone] says how many presses have gone
+    // with them since the stream began. A few of the last presses may also be taken back.
+    //
+    // The first answer has in [places] which character of [begun] each press accounts for, -1 for none.
+    std::vector<Decoded> read(const std::string & before, const std::string & context, int gone, const Presses & presses, int count, int beam = 6, int * runs = nullptr, bool isOver = false);
+
+    // What the next press will need, found out before it comes. True if the model had to be run for it.
+    bool readAhead();
+
+    static int pressesAtMost();
 
     int contextLength() const;
 

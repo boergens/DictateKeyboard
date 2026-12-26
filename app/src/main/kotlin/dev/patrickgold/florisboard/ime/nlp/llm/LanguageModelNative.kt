@@ -57,14 +57,20 @@ internal object LanguageModelNative {
     @JvmStatic external fun setConversation(model: Long, before: ByteArray, text: ByteArray)
 
     /**
-     * The words that explain the presses best, spelled by the model alone. [letters] holds 26 numbers for every press, how
-     * likely it was meant for each letter, and [again] whether it hit the same key as the one before. While more presses
-     * are to come ([isOver] false) it is what they may become. First how often the model was run, then a line for each
-     * word: [Decoded.of] reads it.
+     * The texts that explain a stream of presses best behind [context], spelled by the model alone, with what was written
+     * earlier [before] it. [letters] holds 26 numbers for every press, how likely it was meant for each letter, [spaces] the
+     * same for the space bar, and [again] whether it hit the same key as the one before. To be asked again with every press:
+     * the model goes on from the last time. [gone] is how many presses have gone over into the context since the stream
+     * began. While more presses are to come ([isOver] false) it is what they may become. First how often the model was run,
+     * then a line for each text: [Decoded.of] reads it.
      */
-    @JvmStatic external fun decode(
-        model: Long, letters: FloatArray, again: BooleanArray, isOver: Boolean, count: Int, beam: Int,
+    @JvmStatic external fun read(
+        model: Long, before: ByteArray, context: ByteArray, gone: Int, letters: FloatArray, spaces: FloatArray, again: BooleanArray,
+        isOver: Boolean, count: Int, beam: Int,
     ): Array<ByteArray>
+
+    /** Finds out what the next press will need, before it comes. */
+    @JvmStatic external fun readAhead(model: Long): Boolean
 
     /** The most likely next words, best first, following [paths] beginnings for [steps] pieces each. */
     @JvmStatic external fun predict(model: Long, count: Int, paths: Int, steps: Int): Array<ByteArray>

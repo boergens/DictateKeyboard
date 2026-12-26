@@ -44,12 +44,12 @@ class LanguageModelService : Service() {
                         LanguageModelProtocol.VOCABULARY -> vocabulary(msg.data)
                         LanguageModelProtocol.EXPECT -> if (!hasMessages(LanguageModelProtocol.EXPECT)) expect(msg.data, reply)
                         LanguageModelProtocol.SCORE -> if (!hasMessages(LanguageModelProtocol.SCORE)) score(msg.data, reply)
-                        // Whoever has pressed another key does not want to know about the word without it. The question
-                        // about a word that has ended is the last one about it, and is always answered.
-                        LanguageModelProtocol.FORESEE -> if (!hasMessages(LanguageModelProtocol.FORESEE) && !hasMessages(LanguageModelProtocol.DECODE)) decode(msg.data, reply, isOver = false)
-                        LanguageModelProtocol.DECODE -> decode(msg.data, reply, isOver = true)
+                        // Whoever has pressed another key does not want to know about the text without it. The question
+                        // about a stream that has ended is the last one about it, and is always answered.
+                        LanguageModelProtocol.READ -> if (!hasMessages(LanguageModelProtocol.READ) && !hasMessages(LanguageModelProtocol.READ_TO_THE_END)) read(msg.data, reply, isOver = false)
+                        LanguageModelProtocol.READ_TO_THE_END -> read(msg.data, reply, isOver = true)
                         LanguageModelProtocol.PREDICT ->
-                            if (listOf(LanguageModelProtocol.PREDICT, LanguageModelProtocol.JUDGE, LanguageModelProtocol.FORESEE, LanguageModelProtocol.DECODE).none(::hasMessages)) {
+                            if (listOf(LanguageModelProtocol.PREDICT, LanguageModelProtocol.JUDGE, LanguageModelProtocol.READ, LanguageModelProtocol.READ_TO_THE_END).none(::hasMessages)) {
                                 predict(msg.data, reply)
                             }
                     }
@@ -62,6 +62,10 @@ class LanguageModelService : Service() {
                     replyTo.send(Message.obtain(null, msg.what, msg.arg1, 0).apply { data = reply })
                 } catch (_: RemoteException) {
                     // The keyboard is gone; unbinding ends this process.
+                }
+                // The time until the next press is there to be used.
+                if (msg.what == LanguageModelProtocol.READ && !hasMessages(LanguageModelProtocol.READ) && !hasMessages(LanguageModelProtocol.READ_TO_THE_END)) {
+                    try { LanguageModelNative.readAhead(model) } catch (e: Throwable) { Log.w(TAG, "Reading ahead failed", e) }
                 }
             }
         })
@@ -149,11 +153,11 @@ class LanguageModelService : Service() {
         model, data.getString(LanguageModelProtocol.KEY_BEFORE).orEmpty().toByteArray(), data.getString(LanguageModelProtocol.KEY_CONTEXT).orEmpty().toByteArray(),
     )
 
-    private fun decode(data: Bundle, reply: Bundle, isOver: Boolean) {
-        setConversation(data)
-        val lines = LanguageModelNative.decode(
-            model, data.getFloatArray(LanguageModelProtocol.KEY_LETTERS)!!, data.getBooleanArray(LanguageModelProtocol.KEY_AGAIN)!!,
-            isOver, WORDS, if (isOver) BEAM_AT_THE_END else BEAM,
+    private fun read(data: Bundle, reply: Bundle, isOver: Boolean) {
+        val lines = LanguageModelNative.read(
+            model, data.getString(LanguageModelProtocol.KEY_BEFORE).orEmpty().toByteArray(), data.getString(LanguageModelProtocol.KEY_CONTEXT).orEmpty().toByteArray(),
+            data.getInt(LanguageModelProtocol.KEY_GONE), data.getFloatArray(LanguageModelProtocol.KEY_LETTERS)!!,
+            data.getFloatArray(LanguageModelProtocol.KEY_SPACES)!!, data.getBooleanArray(LanguageModelProtocol.KEY_AGAIN)!!, isOver, TEXTS, BEAM,
         ).map { it.toString(Charsets.UTF_8) }
         reply.putInt(LanguageModelProtocol.KEY_RUNS, lines[0].toInt())
         reply.putStringArray(LanguageModelProtocol.KEY_WORDS, lines.drop(1).toTypedArray())
@@ -174,10 +178,9 @@ class LanguageModelService : Service() {
         const val PATHS = 6
         const val STEPS = 3
 
-        /** So many words come back, and so many beginnings are followed on the way to them. */
-        const val WORDS = 6
-        const val BEAM = 8
-        const val BEAM_AT_THE_END = 12
+        /** So many texts come back, and so many are followed to every press on the way to them. */
+        const val TEXTS = 6
+        const val BEAM = 6
     }
 }
 
@@ -189,8 +192,8 @@ internal object LanguageModelProtocol {
     const val VOCABULARY = 4
     const val EXPECT = 5
     const val SCORE = 6
-    const val FORESEE = 7
-    const val DECODE = 8
+    const val READ = 7
+    const val READ_TO_THE_END = 8
 
     const val KEY_PATH = "path"
     const val KEY_PROCESSOR = "processor"
@@ -205,7 +208,9 @@ internal object LanguageModelProtocol {
 
     /** What stands in front of the context and stays there: earlier messages. */
     const val KEY_BEFORE = "before"
+    const val KEY_GONE = "gone"
     const val KEY_LETTERS = "letters"
+    const val KEY_SPACES = "spaces"
     const val KEY_AGAIN = "again"
     const val KEY_RUNS = "runs"
     const val KEY_WORDS = "words"
