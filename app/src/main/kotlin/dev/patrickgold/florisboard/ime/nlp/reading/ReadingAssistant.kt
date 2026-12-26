@@ -11,6 +11,7 @@ import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
 import dev.patrickgold.florisboard.ime.nlp.llm.ContextWindow
 import dev.patrickgold.florisboard.ime.nlp.llm.Decoded
 import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelClient
+import dev.patrickgold.florisboard.ime.nlp.llm.Processor
 import dev.patrickgold.florisboard.ime.nlp.llm.VocabularyFiles
 import dev.patrickgold.florisboard.ime.nlp.recording.TypingRecorder
 import dev.patrickgold.florisboard.ime.text.composing.Appender
@@ -48,9 +49,17 @@ class ReadingAssistant(private val context: Context) {
     }
 
     /** What was written before in the same app. */
-    private val conversations = Conversations()
+    private val conversations = Conversations().apply {
+        // On the disk only where all that is typed is recorded anyway.
+        store = object : Conversations.Store {
+            override val isOpen: Boolean get() = TypingRecorder.isOn
+            override fun write(text: String) = TypingRecorder.keep(CONVERSATIONS, text)
+        }
+    }
     private fun before(text: String): String =
-        if (prefs.suggestion.rememberConversation.get()) conversations.before(editorInstance.activeInfo.packageName, text) else ""
+        if (prefs.suggestion.rememberConversation.get()) conversations.before(editorInstance.activeInfo.packageName, text, most) else ""
+    private val most: Int get() =
+        if ((LanguageModelClient.state.value as? LanguageModelClient.State.Ready)?.setup?.processor == Processor.NPU) Conversations.MOST else Conversations.MOST_ON_CPU
 
     private val byModel = StreamReader(
         editor = object : StreamReader.Editor {
@@ -101,6 +110,7 @@ class ReadingAssistant(private val context: Context) {
         scope.launch {
             LanguageModelClient.state.collect { state -> if (state !is LanguageModelClient.State.Ready) isPrepared = false }
         }
+        TypingRecorder.onDelete = conversations::forget
         scope.launch {
             editorInstance.activeContentFlow.collect { content ->
                 val app = editorInstance.activeInfo.packageName
@@ -111,6 +121,15 @@ class ReadingAssistant(private val context: Context) {
                 }
             }
         }
+    }
+
+    private var isRecalled = false
+
+    /** Takes up what was written in the last weeks. To be called once it is known that it may be kept: else it counts as too old. */
+    fun recall() {
+        if (isRecalled) return
+        isRecalled = true
+        scope.launch { TypingRecorder.kept(CONVERSATIONS)?.let(conversations::recall) }
     }
 
     /** The speed is remembered from one day to the next. To be called now and then. */
@@ -234,6 +253,7 @@ class ReadingAssistant(private val context: Context) {
 
     private companion object {
         const val TAG = "ReadingAssistant"
+        const val CONVERSATIONS = "conversations.json"
         const val PAUSES = ",;!?…"
         const val OPENING = "([{\"„“«‹¿¡-–—"
     }

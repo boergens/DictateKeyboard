@@ -244,7 +244,7 @@ object TypingRecorder {
 
     /**
      * The model is asked what the last [presses] mean behind [context], or do mean when it [isOver]. [earlier] is what it
-     * reads in front of that, up to 700 characters that rarely change, so they get a line of their own when they do.
+     * reads in front of that, thousands of characters that rarely change, so they get a line of their own when they do.
      */
     internal fun asked(presses: Int, isOver: Boolean, earlier: String, context: String) {
         if (!isOn || isPrivate()) return
@@ -328,7 +328,18 @@ object TypingRecorder {
     /** The place that res/xml/file_paths.xml opens to the app something is shared with. */
     internal fun excerpts(context: Context) = File(context.cacheDir, "typing-excerpt")
 
+    /** To be told when the user throws everything away: it is meant for what is kept beside the recording, too. */
+    @Volatile var onDelete: () -> Unit = {}
+
+    /** Keeps [text] beside the recording under [name], in the place of what was there before. It goes when the recording is deleted. */
+    fun keep(name: String, text: String) {
+        if (isStarted) scope.launch { guard.withLock { runCatching { files.keep(name, text) }.onFailure { Log.w(TAG, "$name cannot be kept", it) } } }
+    }
+
+    suspend fun kept(name: String): String? = withContext(Dispatchers.IO) { if (isStarted) guard.withLock { files.kept(name) } else null }
+
     suspend fun delete(context: Context) = withContext(Dispatchers.IO) {
+        withContext(Dispatchers.Main) { onDelete() }
         guard.withLock {
             excerpts(context).deleteRecursively()
             while (lines.tryReceive().isSuccess) Unit
@@ -351,9 +362,9 @@ down, move, up, cancel
 key     A key has done what it does; "text" is the end of the text before the cursor since then. -7 deletes.
 word    A word has ended. "typed" on the keys, "result" in the text; "presses": [x, y in widths of a key, haste, time];
         "choices": [word, surprise, what of it is due to the fingers, what to the speed]; "gap" the usual time between presses.
-earlier What was written before in the same app, up to an hour ago: the model reads it in front of everything it is asked from now on.
+earlier What was written before in the same app, in up to a month: the model reads it in front of everything it is asked from now on.
 ask     The language model is asked what so many "presses", the last ones that are open to change, may mean behind "context", or do
-        mean if it is "over".
+        mean if it is "over". What the context has in brackets on a line of its own is what the model is told about a deletion.
 answer  What came back: "words": [word, as much of it as was pressed, score, what of it is due to the fingers and to the
         sentence, [its pieces]]; "runs": how often the model was run for it, "ms": how long that took.
 unread  A word that was not read that way has ended: "from" what was typed "to" what became of it.

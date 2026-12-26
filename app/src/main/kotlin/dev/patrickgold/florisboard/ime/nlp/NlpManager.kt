@@ -451,7 +451,7 @@ class NlpManager(context: Context) {
         scope.launch {
             // Not before it is known whether the user has switched it off.
             appContext.preferenceStoreLoaded.first { it }
-            prefs.suggestion.recordTyping.asFlow().collect { TypingRecorder.isOn = it }
+            prefs.suggestion.recordTyping.asFlow().collect { TypingRecorder.isOn = it; if (it) withContext(Dispatchers.Main) { reading.recall() } }
         }
     }
 

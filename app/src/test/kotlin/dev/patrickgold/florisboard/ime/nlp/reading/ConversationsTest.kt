@@ -51,10 +51,62 @@ class ConversationsTest {
         send("chat", "are you coming today")
         time += Conversations.KEEP_MILLIS + 1
         assertEquals("", all.before("chat", ""))
-        repeat(100) { send("chat", "message number $it of many") }
+        repeat(1000) { send("chat", "message number $it of many") }
         val before = all.before("chat", "")
-        assertTrue(before.length <= Conversations.MOST && before.endsWith("message number 99 of many\n"), "${before.length}")
+        assertTrue(before.length in Conversations.LEFT - 40..Conversations.MOST && before.endsWith("message number 999 of many\n"), "${before.length}")
         all.forget()
         assertEquals("", all.before("chat", ""))
+    }
+
+    @Test
+    fun `what is long goes in one piece, so that the rest stays the same for a while`() {
+        var beginnings = 0
+        var last = ""
+        repeat(2000) {
+            send("chat", "message number $it of many")
+            val first = all.before("chat", "").substringBefore('\n')
+            if (first != last) beginnings++
+            last = first
+        }
+        assertTrue(beginnings < 15, "$beginnings")
+    }
+
+    @Test
+    fun `where there is less room only the last messages stand there, and whole ones`() {
+        repeat(100) { send("chat", "message number $it of many") }
+        val before = all.before("chat", "", most = 60)
+        assertEquals("message number 98 of many\nmessage number 99 of many\n", before)
+    }
+
+    private class Shelf(override var isOpen: Boolean = true) : Conversations.Store {
+        var text = ""
+        override fun write(text: String) { this.text = text }
+    }
+
+    @Test
+    fun `what was kept is there again when the keyboard starts, for a month`() {
+        val shelf = Shelf()
+        all.store = shelf
+        send("chat", "are you coming today")
+        send("mail", "Dear \"Sir\" or Madam")
+        val later = Conversations { time }.apply { store = shelf }
+        for (n in 1..5) later.see("chat", "hello".take(n))
+        later.recall(shelf.text)
+        assertEquals("are you coming today\n", later.before("chat", "hello"))
+        assertEquals("Dear \"Sir\" or Madam\n", later.before("mail", ""))
+        time += Conversations.KEEP_MILLIS + 1
+        assertEquals("are you coming today\n", later.before("chat", ""))
+        time += Conversations.STORE_MILLIS
+        assertEquals("", later.before("chat", ""))
+        Conversations { time }.recall("{\"chat\":")
+    }
+
+    @Test
+    fun `nothing is written down where nothing may be`() {
+        val shelf = Shelf(isOpen = false)
+        all.store = shelf
+        send("chat", "are you coming today")
+        assertEquals("", shelf.text)
+        assertEquals("are you coming today\n", all.before("chat", ""))
     }
 }

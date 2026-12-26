@@ -158,6 +158,15 @@ internal class RecordingFiles(private val folder: File, private val today: () ->
         return out
     }
 
+    /** A file of its own beside the days, not a part of what is exported. */
+    fun keep(name: String, text: String) {
+        folder.mkdirs()
+        val half = File(folder, "$name.half").apply { writeText(text) }
+        check(half.renameTo(File(folder, name))) { "$name could not be written" }
+    }
+
+    fun kept(name: String): String? = File(folder, name).takeIf { it.isFile }?.readText()
+
     fun delete() { folder.listFiles().orEmpty().forEach { it.delete() } }
 
     private companion object {

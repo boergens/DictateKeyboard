@@ -106,9 +106,10 @@ class StreamReaderTest {
         desk.type("go mixr"); wait(200)
         assertEquals("go micr", desk.page.text)
         assertEquals(1, desk.reader.takeBack()); wait(200)
-        assertEquals("go mix", desk.page.text)
+        assertEquals("go mic", desk.page.text, "What is left stands as it stood")
         desk.type("r")
         wait(200)
+        assertEquals("go micr", desk.page.text)
         val (x, y) = EvalKeyboard.centres.getValue('r')
         val sure = StreamReader.evidence(listOf(Press('r', x, y, isSure = true)), EvalKeyboard.layout, Costs())
         assertEquals(-15f, sure.letters['t' - 'a'], "Nothing near by is what it was meant for")
@@ -119,6 +120,74 @@ class StreamReaderTest {
         repeat(3) { desk.reader.takeBack() }
         assertEquals("", desk.page.text)
         assertEquals(0, desk.reader.takeBack(), "Nothing is left that was read")
+    }
+
+    /** Reads "exe" and any number of spaces as "exe", and "twinsca" as two words unless it is told better. */
+    private class Opinionated : StreamReader.Model {
+        val told = ArrayList<String>()
+        override fun before(context: String) = "earlier\n"
+        override suspend fun read(before: String, context: String, gone: Int, presses: StreamReader.Evidence, isOver: Boolean): Decoded.Answer {
+            val keys = String(CharArray(presses.count) { i -> if (presses.spaces[i] == 0f) ' ' else 'a' + (0 until 26).maxBy { presses.letters[i * 26 + it] } })
+            told += context.substringBeforeLast('\n', "")
+            delay(60)
+            val isSplit = keys.startsWith("twinsc") && "twinsc" !in context
+            val text = if (isSplit) "twins " + keys.drop(5) else keys.trimEnd()
+            val places = List(keys.length) { if (isSplit && it >= 5) it + 1 else if (it < text.length) it else -1 }
+            return Decoded.Answer(listOf(Decoded(text, text, -1f, 0f, -1f, listOf(text), places)), 1, 60)
+        }
+        override suspend fun predict(context: String, count: Int) = emptyList<String>()
+    }
+
+    private fun opinionated(test: suspend TestScope.(Page, StreamReader, Opinionated, (String) -> Unit) -> Unit) = runTest {
+        val page = Page()
+        val model = Opinionated()
+        val reader = StreamReader(page, model, backgroundScope)
+        test(page, reader, model) { text ->
+            for (char in text) {
+                if (char == ' ') { assertTrue(reader.space(Press(' '))); continue }
+                val (x, y) = EvalKeyboard.centres.getValue(char)
+                assertTrue(reader.press(char, x, y, EvalKeyboard.layout, page.text.trimEnd()))
+            }
+        }
+    }
+
+    @Test
+    fun `what was swallowed goes with the letter before it, and does not come back`() = opinionated { page, reader, model, type ->
+        type("exe    "); wait(300)
+        assertEquals("exe", page.text)
+        assertEquals(5, reader.takeBack(), "The letter and four spaces that nobody sees"); wait(300)
+        assertEquals("ex", page.text)
+        type("a"); wait(300)
+        assertEquals("exa", page.text)
+        assertTrue(model.told.all { it.isEmpty() }, "Nothing was typed again")
+    }
+
+    @Test
+    fun `deleting takes one character at a time, whatever the model makes of the rest`() = opinionated { page, reader, _, type ->
+        type("twinsca"); wait(300)
+        val seen = ArrayList<String>()
+        while (page.text.isNotEmpty()) { seen += page.text; assertTrue(reader.takeBack() > 0); wait(300) }
+        assertEquals(listOf("twins ca", "twins c", "twins ", "twins", "twin", "twi", "tw", "t"), seen)
+    }
+
+    @Test
+    fun `the model is told when somebody types the same again, and only then`() = opinionated { page, reader, model, type ->
+        type("twinsca"); wait(300)
+        assertEquals("twins ca", page.text)
+        repeat(3) { reader.takeBack() }
+        type("c"); wait(300)
+        assertEquals("", model.told.last(), "It may still become something else")
+        type("a"); wait(300)
+        assertEquals("twinsca", page.text)
+        assertTrue("\"twinsca\"" in model.told.last(), model.told.last())
+        type("n"); wait(300)
+        assertEquals("twinscan", page.text)
+        // A slip of one's own that is put right says nothing about the model.
+        repeat(8) { reader.takeBack() }
+        type("exr"); wait(300)
+        reader.takeBack()
+        type("r"); wait(300)
+        assertEquals("", model.told.last())
     }
 
     @Test

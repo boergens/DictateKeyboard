@@ -70,7 +70,7 @@
     <string name="model_alone__enabled" translatable="false">Let the model read by itself</string>
     <string name="model_alone__enabled_summary" translatable="false">No dictionary and no language setting: the model gets to see where your fingers landed and finds the text, spaces included. What your last 20 touches wrote may still change. It is asked at every key, so it needs a phone that runs it fast.</string>
     <string name="conversation__enabled" translatable="false">Keep the conversation in mind</string>
-    <string name="conversation__enabled_summary" translatable="false">The model sees what you wrote lately in the same app. It is kept in memory only, never from password fields or incognito mode, and forgotten after an hour.</string>
+    <string name="conversation__enabled_summary" translatable="false">The model sees what you wrote lately in the same app, never from password fields or incognito mode. It is kept in memory only and forgotten after an hour. While the raw recording of your typing is on, it is kept on this phone for a month, and deleted with the recording.</string>
     <string name="writer_note__title" translatable="false">About how you write</string>
     <string name="writer_note__summary" translatable="false">Tell the model about your habits</string>
     <string name="writer_note__explanation" translatable="false">The model reads this every time it starts. It stays on this phone.</string>
@@ -90,7 +90,7 @@
     <string name="typing_recording__save_message" translatable="false">The file has every word you typed in this time, private messages included, and is not encrypted. Keep it where only you get at it.</string>
     <string name="typing_recording__share" translatable="false">Share the last {minutes} minutes</string>
     <string name="typing_recording__share_confirm" translatable="false">Share</string>
-    <string name="typing_recording__share_message" translatable="false">The file has every word you typed in the last {minutes} minutes, private messages included, some of the text that stood before them, and what the language model still had in view: up to 700 characters you wrote in the same app within the hour before. It is not encrypted. Only share it with somebody who may read that.</string>
+    <string name="typing_recording__share_message" translatable="false">The file has every word you typed in the last {minutes} minutes, private messages included, some of the text that stood before them, and what the language model still had in view: up to 16,000 characters you wrote in the same app in the month before. It is not encrypted. Only share it with somebody who may read that.</string>
     <string name="typing_recording__nothing_recent" translatable="false">Nothing was recorded in the last {minutes} minutes.</string>
     <string name="typing_recording__not_shared" translatable="false">It could not be shared: {problem}</string>
     <string name="typing_recording__delete" translatable="false">Delete everything</string>

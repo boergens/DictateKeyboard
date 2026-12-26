@@ -23,7 +23,8 @@ int main(int argc, char ** argv) {
     params.path = argv[1];
     params.gpu = std::atoi(argv[2]) != 0;
     params.hint = argv[3];
-    params.contextTokens = 4096;
+    // As in the app, unless one wants to see what happens when it gets tight.
+    if (const char * tokens = std::getenv("CONTEXT_TOKENS")) params.contextTokens = std::atoi(tokens);
     const int beam = argc > 4 ? std::atoi(argv[4]) : 12;
     WordModel::Presses costs;
     if (argc > 5) costs.trust = (float) std::atof(argv[5]);
@@ -66,6 +67,14 @@ int main(int argc, char ** argv) {
             // The last so many were typed again.
             presses.isMeant.push_back((int) (typed.size() - i) <= in.value("meant", 0));
             if (presses.isMeant.back()) { for (int k = 0; k < 26; k++) presses.letters.back()[k] = typed[i] == 'a' + k ? 0 : -15; if (!presses.spaces.empty() && typed[i] != ' ') presses.spaces.back() = -1e9f; }
+        }
+        // What the app itself makes of the touches (StreamReaderReplayTest), instead of the points.
+        if (in.contains("evidence")) {
+            const json & e = in["evidence"];
+            const std::vector<float> letters = e["letters"], spaces = e["spaces"];
+            const std::vector<bool> again = e["again"], meant = e["meant"];
+            presses.letters.clear(); presses.spaces = spaces; presses.isAgain.assign(again.begin(), again.end()); presses.isMeant.assign(meant.begin(), meant.end());
+            for (size_t i = 0; i < spaces.size(); i++) { std::array<float, 26> row; std::copy_n(letters.begin() + i * 26, 26, row.begin()); presses.letters.push_back(row); }
         }
         const double t0 = now();
         if (!in.value("stream", false)) model.setContext(in.value("before", ""), in["text"]);

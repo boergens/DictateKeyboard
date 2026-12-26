@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
+import android.view.WindowManager
 import android.view.View
 import android.widget.EditText
 
@@ -15,6 +16,11 @@ class TypingTestActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.getBooleanExtra(STAYS_ON, false)) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         field = EditText(this).apply {
             gravity = Gravity.TOP
             // No capital at the start: the tests compare what was typed letter by letter.
@@ -36,5 +42,8 @@ class TypingTestActivity : Activity() {
 
     companion object {
         const val ASKS_FOR_PASSWORD = "password"
+
+        /** Lights the screen, also when it is locked, and keeps it on. */
+        const val STAYS_ON = "stays_on"
     }
 }

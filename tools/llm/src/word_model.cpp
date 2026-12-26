@@ -164,6 +164,7 @@ struct WordModel::Impl {
     const llama_vocab * vocab = nullptr;
     llama_memory_t memory = nullptr;
     int vocabSize = 0;
+    int most = 0;                        // tokens of a text, so that there is room left for what is read behind it
     std::string hint;
     std::vector<std::string> pieces;
     std::vector<float> endsWord;
@@ -294,6 +295,7 @@ WordModel::WordModel(const WordModelParams & params) : impl(new Impl) {
     m.ctx = llama_init_from_model(m.model, cp);
     if (!m.ctx) fail("not enough memory for the model");
     m.memory = llama_get_memory(m.ctx);
+    m.most = params.contextTokens * 7 / 8;
     m.batch = llama_batch_ext_init(m.ctx);
 
     m.pieces.reserve(m.vocabSize);
@@ -345,8 +347,15 @@ int WordModel::contextLength() const { return (int) impl->tokens.size(); }
 void WordModel::setContext(const std::string & before, const std::string & text) {
     Impl & m = *impl;
     if (m.stream.isOpen) m.closeStream();
-    const std::string whole = m.hint + before + text;
+    std::string earlier = before, whole = m.hint + earlier + text;
     auto tokens = m.tokenize(whole, true);
+    // More than there is room for, in a script of which every character takes a token for one: the oldest lines go.
+    while ((int) tokens.size() > m.most && !earlier.empty()) {
+        const size_t cut = earlier.find('\n', earlier.size() / 4);
+        earlier = cut == std::string::npos ? "" : earlier.substr(cut + 1);
+        whole = m.hint + earlier + text;
+        tokens = m.tokenize(whole, true);
+    }
     if (tokens.empty()) tokens = m.tokenize("\n", false);
     if (tokens == m.tokens) return;
 
@@ -358,19 +367,26 @@ void WordModel::setContext(const std::string & before, const std::string & text)
     if (startsWith(tokens, m.tokens)) {
         from = m.tokens.size();
     } else {
+        // Make room first: the old text and the new one together may be more than there is. The candidates hold on to it, too.
+        for (llama_seq_id seq = TEXT; seq <= CANDIDATES; seq++) llama_memory_seq_rm(m.memory, seq, -1, -1);
         // Not every model can take back a part of what it read, so go back to a place that was kept.
-        if (!before.empty()) {
-            const auto wanted = m.tokenize(m.hint + before, true);
+        if (!earlier.empty()) {
+            auto wanted = m.tokenize(m.hint + earlier, true);
+            // Without the last one, a line break: where no text stands yet, something has to be left to read.
+            if (wanted.size() > 1) wanted.pop_back();
             if (wanted != m.beforeTokens && startsWith(tokens, wanted)) {
-                llama_memory_seq_rm(m.memory, BEFORE, -1, -1);
                 size_t at = 0;
-                if (startsWith(wanted, m.hintTokens)) { llama_memory_seq_cp(m.memory, HINT, BEFORE, -1, -1); at = m.hintTokens.size(); }
+                if (startsWith(wanted, m.beforeTokens)) {
+                    at = m.beforeTokens.size();          // a message more, and all the others are still there
+                } else {
+                    llama_memory_seq_rm(m.memory, BEFORE, -1, -1);
+                    if (startsWith(wanted, m.hintTokens)) { llama_memory_seq_cp(m.memory, HINT, BEFORE, -1, -1); at = m.hintTokens.size(); }
+                }
                 m.beforeTokens.clear();
                 m.append(BEFORE, wanted, at);
                 m.beforeTokens = wanted;
             }
         }
-        llama_memory_seq_rm(m.memory, TEXT, -1, -1);
         if (startsWith(tokens, m.beforeTokens)) {
             llama_memory_seq_cp(m.memory, BEFORE, TEXT, -1, -1);
             from = m.beforeTokens.size();

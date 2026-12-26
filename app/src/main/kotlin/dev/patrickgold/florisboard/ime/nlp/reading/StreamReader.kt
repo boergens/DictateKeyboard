@@ -63,6 +63,9 @@ internal class StreamReader(
     /** What is being written behind [context]; [shown] is what stands in the text for [presses], which are the open ones. */
     private class Stream(var context: String, val before: String, val layout: KeyProximityInfo.Layout, val expected: List<String>, var head: String) {
         val presses = ArrayList<Press>()
+
+        /** For each of them which character of [shown] it stands for, -1 if it was taken for a stray one. */
+        val places = ArrayList<Int>()
         var gone = 0
         var shown = ""
 
@@ -73,6 +76,15 @@ internal class StreamReader(
         /** Goes up when a press is taken back: answers from before that are about other presses. */
         var version = 0
         var takenBack = 0
+
+        /** The last thing that was done was to delete. What is left is not to change by itself then. */
+        var isDeleting = false
+
+        /** What the keys had said before somebody deleted it, if it had come out as something else. */
+        var tried = ""
+
+        /** What the model is told about that once the same has been typed again, right in front of the text. */
+        var note = ""
 
         /** What the keys said since the space bar was hit. */
         val chunk: String get() = typed(presses.subList(presses.indexOfLast { it.isSpace } + 1, presses.size))
@@ -127,31 +139,57 @@ internal class StreamReader(
         // What is typed again after it had come out wrong is believed as it stands.
         val isCareful = now.takenBack > 0
         if (isCareful) now.takenBack--
+        now.isDeleting = false
         now.presses += if (isCareful) press.copy(isSure = true) else press
+        now.places += now.shown.length
         editor.append(press.char.toString())
         now.shown += press.char
         // A field may have written something else, a space in front of it for one.
         if (current() == null) now.head = editor.text?.removeSuffix(now.shown)?.takeLast(HEAD) ?: now.head
+        insist(now)
         onChange()
         ask()
         return true
     }
 
+    /**
+     * Deletes the last character. With it go all presses behind the ones that stand for something before it: what was taken for
+     * a stray press there, and shows nowhere, would otherwise bring back what has been deleted.
+     */
     override fun takeBack(): Int {
         val now = current() ?: return 0
-        if (now.presses.isEmpty()) return 0
-        now.presses.removeAt(now.presses.size - 1)
+        if (now.presses.isEmpty() || now.shown.isEmpty()) return 0
+        if (now.chunk.length > now.tried.length && !now.shown.endsWith(now.chunk)) now.tried = now.chunk
+        val shown = now.shown.dropLast(1)
+        val left = now.places.indexOfLast { it in shown.indices } + 1
+        val gone = now.presses.size - left
+        now.presses.subList(left, now.presses.size).clear()
+        now.places.subList(left, now.places.size).clear()
         now.version++
         now.takenBack++
-        val shown = if (now.presses.isEmpty()) "" else now.shown.dropLast(1).ifEmpty { typed(now.presses) }
+        now.isDeleting = true
         if (!editor.replace(now.shown, shown)) { letGo(); return 0 }
         now.shown = shown
-        now.answered = min(now.answered, now.presses.size)
+        now.answered = min(now.answered, left)
         // The words before it are fixed, and what follows is a word half deleted: nothing to read.
-        if (now.presses.isEmpty()) stream = null
+        if (left == 0) stream = null
         onChange()
         ask()
-        return 1
+        // A character that no press stands for is deleted all the same.
+        return max(gone, 1)
+    }
+
+    /**
+     * Somebody who deletes what the model has made of a word and types the same again knows better. The model is told so in
+     * plain words, as it cannot see it from the presses.
+     */
+    private fun insist(now: Stream) {
+        if (now.tried.isEmpty()) return
+        val chunk = now.chunk
+        if (!now.tried.startsWith(chunk)) { now.tried = ""; return }
+        if (chunk.length < now.tried.length) return
+        now.note = note(now.tried)
+        now.tried = ""
     }
 
     /** One question at a time, and always about all the presses there are when it is put. */
@@ -165,12 +203,15 @@ internal class StreamReader(
         val presses = evidence(now.presses, now.layout, costs, trusted)
         val context = now.context
         val version = now.version
+        val note = now.note
         scope.launch {
-            val answer = try { model.read(now.before, context, now.gone, presses, isOver = false) } finally { isAsking = false }
+            val answer = try { model.read(now.before, note + context, now.gone, presses, isOver = false) } finally { isAsking = false }
             if (answer != null && answer.words.isNotEmpty() && stream === now && now.version == version) {
                 now.answer = answer
-                now.answered = presses.count
-                show(now, answer.words.first())
+                if (!now.isDeleting) {
+                    now.answered = presses.count
+                    show(now, answer.words.first())
+                }
                 onChange()
             }
             if (isStale) { isStale = false; ask() }
@@ -187,6 +228,9 @@ internal class StreamReader(
             if (!editor.replace(now.shown, shown)) return letGo()
             now.shown = shown
         }
+        val known = shown.length - (now.presses.size - now.answered)
+        now.places.clear()
+        for (i in now.presses.indices) now.places += if (i >= now.answered) known + i - now.answered else if (read.isEmpty()) i else best.places.getOrElse(i) { i }
         if (read.isNotEmpty()) fix(now, best, read)
     }
 
@@ -210,6 +254,8 @@ internal class StreamReader(
         now.answered -= presses
         val fixed = ArrayList(now.presses.subList(0, presses))
         now.presses.subList(0, presses).clear()
+        now.places.subList(0, presses).clear()
+        now.places.replaceAll { max(it - end - 1, -1) }
         now.head = (now.head + now.shown.take(end + 1)).takeLast(HEAD)
         now.shown = now.shown.drop(end + 1)
         now.answer = null
@@ -224,11 +270,8 @@ internal class StreamReader(
         val now = current() ?: return
         val chunk = now.chunk
         if (chunk.isNotEmpty()) {
-            val word = now.shown.substringAfterLast(' ')
-            val places = now.answer?.words?.firstOrNull()?.places.orEmpty()
             // Where the first letter since the last space ended up, which may have been made a word of its own.
-            val start = places.drop(now.presses.size - chunk.length).filter { it >= 0 }.minOrNull()
-                ?.takeIf { now.answered == now.presses.size && it <= now.shown.length } ?: (now.shown.length - word.length)
+            val start = now.places.takeLast(chunk.length).filter { it >= 0 }.minOrNull() ?: (now.shown.length - now.shown.substringAfterLast(' ').length)
             val shown = now.shown.take(start) + chunk
             if (shown != now.shown && editor.replace(now.shown, shown)) now.shown = shown
         }
@@ -252,7 +295,7 @@ internal class StreamReader(
     private suspend fun close(ended: Stream) {
         val presses = ended.presses.dropLastWhile { it.isSpace }
         if (presses.isEmpty()) return
-        val answer = model.read(ended.before, ended.context, ended.gone, evidence(presses, ended.layout, costs, trusted), isOver = true)
+        val answer = model.read(ended.before, ended.note + ended.context, ended.gone, evidence(presses, ended.layout, costs, trusted), isOver = true)
         val shown = ended.shown.trimEnd()
         val best = answer?.words?.firstOrNull()?.let { written(it, presses) } ?: shown
         val isWritten = best == shown || replaceEarlier(ended.head, shown, best)
@@ -304,6 +347,8 @@ internal class StreamReader(
         private const val BEHIND = 24
 
         private const val NEVER = -1e9f
+
+        private fun note(word: String) = "(The writer deleted \"$word\" and typed it again letter by letter: it is one word, exactly as they want it.)\n"
 
         private fun typed(presses: List<Press>) = String(CharArray(presses.size) { presses[it].char })
 

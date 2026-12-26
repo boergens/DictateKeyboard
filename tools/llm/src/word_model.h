@@ -18,7 +18,8 @@ struct WordModelParams {
     int threads = 4;
     // Put in front of every text, e.g. what kind of text it is. Computed once and kept.
     std::string hint;
-    int contextTokens = 2048;
+    // Has to hold what was written before, up to 16,000 characters, and what is read behind it.
+    int contextTokens = 8192;
 };
 
 class WordModel {

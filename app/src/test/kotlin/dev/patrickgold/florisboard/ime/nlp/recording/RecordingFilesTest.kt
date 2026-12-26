@@ -155,6 +155,18 @@ class RecordingFilesTest {
     }
 
     @Test
+    fun `what is kept beside the days is no part of them, and is deleted with them`() {
+        files.append(listOf(field(10, 500_010)))
+        assertEquals(null, files.kept("talks.json"))
+        files.keep("talks.json", "one")
+        files.keep("talks.json", "two")
+        assertEquals("two", files.kept("talks.json"))
+        assertEquals(listOf(field(10, 500_010)), files.lines().toList())
+        files.delete()
+        assertEquals(null, files.kept("talks.json"))
+    }
+
+    @Test
     fun `deleted is deleted`() {
         files.append(listOf("one")); day = "2026-12-25"; files.append(listOf("two"))
         files.delete()
