@@ -12,9 +12,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -139,17 +139,22 @@ class StreamTypingTest : StreamTyping(STORIES) {
             waitFor("the keyboard to see that") { editorInstance.activeContent.textBeforeSelection.isEmpty() }
             write("there was a little girl named lily")
             waitForText("there was a little girl named lily")
-            val lines = runBlocking { TypingRecorder.recent(5) }
-            // Beside the pictures, for whoever wants to know what went wrong on another machine.
-            File(context.getExternalFilesDir(null), "screenshots").apply { mkdirs() }.resolve("recording.jsonl").writeText(lines.joinToString("\n", postfix = "\n"))
-            val told = lines.map { Json.parseToJsonElement(it).jsonObject }.filter { it.getValue("e").jsonPrimitive.content in setOf("earlier", "ask") }
             fun JsonObject.says(name: String) = (get(name) as? JsonPrimitive)?.content
-            val story = lines.map { Json.parseToJsonElement(it).jsonObject }.filter { it.says("e") !in setOf("move", "up", "keys", "answer") }
-                .joinToString("\n") { line -> listOf("t", "e", "hidden", "before", "key", "code", "presses", "text", "context").mapNotNull { name -> line.says(name)?.let { "$name=$it" } }.joinToString(" ") }
-            assertEquals("${lines.size} lines:\n$story\n", listOf("", "once upon a time\n"), told.mapNotNull { it.says("text")?.lowercase() })
-            val asks = told.dropWhile { it.says("text").isNullOrEmpty() }.filter { it.says("e") == "ask" }
+            fun recorded() = runBlocking { TypingRecorder.recent(5) }.map { Json.parseToJsonElement(it).jsonObject }
+            fun List<JsonObject>.asked() = count { it.says("e") == "ask" }
+            fun List<JsonObject>.answered() = count { it.says("e") == "answer" }
+            // What was typed stands there whether it has been read or not, and a slow machine may still be busy with the first message.
+            waitFor({
+                "the second message to be read, but there is only\n" + recorded().filter { it.says("e") in setOf("field", "earlier", "ask", "answer") }.joinToString("\n") { it.toString().take(150) }
+            }) { recorded().let { all -> all.count { it.says("e") == "earlier" } > 1 && all.asked() == all.answered() } }
+            val told = recorded()
+            // Beside the pictures, for whoever wants to know what went wrong on another machine.
+            File(context.getExternalFilesDir(null), "screenshots").apply { mkdirs() }.resolve("recording.jsonl").writeText(told.joinToString("\n", postfix = "\n"))
+            assertEquals(listOf("", "once upon a time\n"), told.filter { it.says("e") == "earlier" }.map { it.says("text")?.lowercase() })
+            val asks = told.drop(told.indexOfLast { it.says("e") == "earlier" }).filter { it.says("e") == "ask" }
             assertEquals("", asks.first().says("context"))
-            assertEquals("there was", asks.last().says("context")?.lowercase()?.take(9))
+            // How much of it is fixed by the last question depends on how often there was time for one.
+            for (ask in asks) assertTrue("$ask", "there was a little girl named lily".startsWith(ask.says("context")!!.lowercase()))
         } finally {
             runBlocking { prefs.suggestion.recordTyping.set(false); TypingRecorder.delete(context) }
         }

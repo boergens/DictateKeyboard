@@ -171,7 +171,8 @@ class LanguageModelService : Service() {
 
     private companion object {
         const val TAG = "LanguageModelService"
-        const val THREADS = 4
+        /** They wait for each other without sleeping: with more of them than processors a run takes seconds instead of milliseconds. */
+        val THREADS = Runtime.getRuntime().availableProcessors().coerceAtMost(4)
 
         /** A third less power than running flat out, for a sixth more time (benchmark on a Galaxy Z Fold8 Ultra). */
         const val POWER_MODE = "balanced"
