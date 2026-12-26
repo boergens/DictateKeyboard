@@ -10,6 +10,7 @@ import java.io.File
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
@@ -139,10 +140,13 @@ class StreamTypingTest : StreamTyping(STORIES) {
             write("there was a little girl named lily")
             waitForText("there was a little girl named lily")
             val lines = runBlocking { TypingRecorder.recent(5) }
-            File(context.getExternalFilesDir(null), "recent.jsonl").writeText(lines.joinToString("\n", postfix = "\n"))
+            // Beside the pictures, for whoever wants to know what went wrong on another machine.
+            File(context.getExternalFilesDir(null), "screenshots").apply { mkdirs() }.resolve("recording.jsonl").writeText(lines.joinToString("\n", postfix = "\n"))
             val told = lines.map { Json.parseToJsonElement(it).jsonObject }.filter { it.getValue("e").jsonPrimitive.content in setOf("earlier", "ask") }
-            fun JsonObject.says(name: String) = get(name)?.jsonPrimitive?.content
-            assertEquals(listOf("", "once upon a time\n"), told.mapNotNull { it.says("text")?.lowercase() })
+            fun JsonObject.says(name: String) = (get(name) as? JsonPrimitive)?.content
+            val story = lines.map { Json.parseToJsonElement(it).jsonObject }.filter { it.says("e") !in setOf("move", "up", "keys", "answer") }
+                .joinToString("\n") { line -> listOf("t", "e", "hidden", "before", "key", "code", "presses", "text", "context").mapNotNull { name -> line.says(name)?.let { "$name=$it" } }.joinToString(" ") }
+            assertEquals("${lines.size} lines:\n$story\n", listOf("", "once upon a time\n"), told.mapNotNull { it.says("text")?.lowercase() })
             val asks = told.dropWhile { it.says("text").isNullOrEmpty() }.filter { it.says("e") == "ask" }
             assertEquals("", asks.first().says("context"))
             assertEquals("there was", asks.last().says("context")?.lowercase()?.take(9))
