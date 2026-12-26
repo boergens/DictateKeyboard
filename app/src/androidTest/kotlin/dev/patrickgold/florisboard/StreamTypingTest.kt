@@ -2,10 +2,18 @@ package dev.patrickgold.florisboard
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelClient
+import dev.patrickgold.florisboard.ime.nlp.recording.TypingRecorder
 import dev.patrickgold.florisboard.ime.text.key.KeyCode
 import dev.patrickgold.florisboard.ime.text.keyboard.TextKey
+import java.io.File
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -107,6 +115,34 @@ class StreamTypingTest : StreamTyping(STORIES) {
         waitFor("the keyboard to notice") { !nlpManager.reading.isOn }
         write("on a")
         waitForText("once upon a")
+    }
+
+    /** Whoever looks at a recording wants to know what the model was given, and not only what it made of it. */
+    @Test
+    fun recordsWhatTheModelReads() {
+        runBlocking { TypingRecorder.delete(context); prefs.suggestion.recordTyping.set(true) }
+        try {
+            waitFor("the recording to begin") { TypingRecorder.isOn }
+            write("once upon a time")
+            waitForText("once upon a time")
+            // Sent off: the field is empty at once.
+            instrumentation.runOnMainSync { activity.field.setText("") }
+            waitFor("the keyboard to see that") { editorInstance.activeContent.textBeforeSelection.isEmpty() }
+            write("there was a little girl named lily")
+            waitForText("there was a little girl named lily")
+            val lines = runBlocking { TypingRecorder.recent(1) }
+            File(context.getExternalFilesDir(null), "recent.jsonl").writeText(lines.joinToString("\n", postfix = "\n"))
+            val told = lines.map { Json.parseToJsonElement(it).jsonObject }.filter { it.getValue("e").jsonPrimitive.content in setOf("earlier", "ask") }
+            fun JsonObject.says(name: String) = get(name)?.jsonPrimitive?.content
+            // The tests before this one have written something too, in the same app.
+            val earlier = told.mapNotNull { it.says("text")?.lowercase() }.single()
+            assertTrue(earlier, earlier.endsWith("once upon a time\n"))
+            val asks = told.filter { it.says("e") == "ask" }
+            assertEquals("", asks.first().says("context"))
+            assertEquals("there was", asks.last().says("context")?.lowercase()?.take(9))
+        } finally {
+            runBlocking { prefs.suggestion.recordTyping.set(false); TypingRecorder.delete(context) }
+        }
     }
 }
 

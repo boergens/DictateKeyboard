@@ -139,6 +139,7 @@ object TypingRecorder {
     fun field(info: FlorisEditorInfo, before: String, languages: List<String>) {
         val isHidden = isPrivate()
         lastKeys = 0
+        lastEarlier = null
         record("field") {
             put("wall", System.currentTimeMillis())
             put("app", BuildConfig.VERSION_NAME)
@@ -239,9 +240,19 @@ object TypingRecorder {
         }
     }
 
-    /** The model is asked what the first [presses] of the word mean, or all of them when it [isOver]. */
-    internal fun asked(presses: Int, isOver: Boolean) {
-        if (!isPrivate()) record("ask") { put("presses", presses); put("over", if (isOver) 1 else 0) }
+    private var lastEarlier: String? = null
+
+    /**
+     * The model is asked what the last [presses] mean behind [context], or do mean when it [isOver]. [earlier] is what it
+     * reads in front of that, up to 700 characters that rarely change, so they get a line of their own when they do.
+     */
+    internal fun asked(presses: Int, isOver: Boolean, earlier: String, context: String) {
+        if (!isOn || isPrivate()) return
+        if (earlier != lastEarlier) {
+            lastEarlier = earlier
+            record("earlier") { put("text", earlier) }
+        }
+        record("ask") { put("presses", presses); put("over", if (isOver) 1 else 0); put("context", context) }
     }
 
     /** What came back to that, null if nothing did. */
@@ -288,7 +299,7 @@ object TypingRecorder {
         check(folder.mkdirs()) { "cannot make $folder" }
         val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm"))
         File(folder, "typing-$now-last-$minutes-minutes.zip").also { file ->
-            file.writeBytes(zip(listOf("README.txt" to "Only the last $minutes minutes of this:\n\n$ABOUT", "recent.jsonl" to recent.joinToString("\n", postfix = "\n"))))
+            file.writeBytes(zip(listOf("README.txt" to "Only the last $minutes minutes of this, and what the model had been told by then:\n\n$ABOUT", "recent.jsonl" to recent.joinToString("\n", postfix = "\n"))))
         }
     }
 
@@ -340,7 +351,9 @@ down, move, up, cancel
 key     A key has done what it does; "text" is the end of the text before the cursor since then. -7 deletes.
 word    A word has ended. "typed" on the keys, "result" in the text; "presses": [x, y in widths of a key, haste, time];
         "choices": [word, surprise, what of it is due to the fingers, what to the speed]; "gap" the usual time between presses.
-ask     The language model is asked what so many "presses", the last ones that are open to change, may mean, or do mean if it is "over".
+earlier What was written before in the same app, up to an hour ago: the model reads it in front of everything it is asked from now on.
+ask     The language model is asked what so many "presses", the last ones that are open to change, may mean behind "context", or do
+        mean if it is "over".
 answer  What came back: "words": [word, as much of it as was pressed, score, what of it is due to the fingers and to the
         sentence, [its pieces]]; "runs": how often the model was run for it, "ms": how long that took.
 unread  A word that was not read that way has ended: "from" what was typed "to" what became of it.

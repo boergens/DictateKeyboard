@@ -65,7 +65,7 @@ class ReadingAssistant(private val context: Context) {
         model = object : StreamReader.Model {
             override fun before(context: String) = this@ReadingAssistant.before(context)
             override suspend fun read(before: String, context: String, gone: Int, presses: StreamReader.Evidence, isOver: Boolean): Decoded.Answer? {
-                TypingRecorder.asked(presses.count, isOver)
+                TypingRecorder.asked(presses.count, isOver, before, context)
                 val answer = LanguageModelClient.read(before, context, gone, presses.letters, presses.spaces, presses.again, presses.meant, isOver)
                 TypingRecorder.answered(presses.count, isOver, answer)
                 return answer

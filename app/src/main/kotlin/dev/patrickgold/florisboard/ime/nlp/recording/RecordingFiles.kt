@@ -125,14 +125,15 @@ internal class RecordingFiles(private val folder: File, private val today: () ->
     /**
      * What has happened from [since] on, a time of day in milliseconds. The lines have another clock, which stands
      * still while the phone sleeps, so it is told by the last `field` before them. In front comes what is needed to
-     * make sense of the first ones, if that is older: the field they are in, without the text that was in it, and
-     * where the keys were.
+     * make sense of the first ones, if that is older: the field they are in, without the text that was in it, where
+     * the keys were, and the earlier messages the model still had in front of it.
      */
     fun recent(since: Long): List<String> {
         val out = ArrayList<String>()
         var clock: Long? = null
         var field: String? = null
         var keys: String? = null
+        var earlier: String? = null
         // Two days, as it may be just after midnight.
         for (line in files().takeLast(2).asSequence().flatMap(::lines)) {
             val (at, what, wall) = BEGINNING.find(line)?.destructured ?: continue
@@ -141,13 +142,17 @@ internal class RecordingFiles(private val folder: File, private val today: () ->
                 if (out.isEmpty() && what != "field") {
                     field?.let { out += JsonObject(Json.parseToJsonElement(it).jsonObject - "before").toString() }
                     keys?.let { out += it }
+                    earlier?.let { out += it }
                 }
                 out += line
             } else if (what == "field") {
                 field = line
                 keys = null
+                earlier = null
             } else if (what == "keys") {
                 keys = line
+            } else if (what == "earlier") {
+                earlier = line
             }
         }
         return out

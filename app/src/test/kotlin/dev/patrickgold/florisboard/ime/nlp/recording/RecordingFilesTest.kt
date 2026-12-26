@@ -107,6 +107,7 @@ class RecordingFilesTest {
 
     private fun field(t: Long, wall: Long, before: String = "") = """{"t":$t,"e":"field","wall":$wall,"in":"a.b","before":"$before"}"""
     private fun keys(t: Long) = """{"t":$t,"e":"keys","keys":[[97,0,0,1,1,0,0,1,1]]}"""
+    private fun earlier(t: Long, text: String) = """{"t":$t,"e":"earlier","text":"$text"}"""
     private fun down(t: Long) = """{"t":$t,"e":"down","id":0,"x":1,"y":2}"""
 
     /** The phone sleeps between the two fields: by the lines' own clock all of this took a second. */
@@ -127,6 +128,17 @@ class RecordingFilesTest {
             listOf("""{"t":1000,"e":"field","wall":501000,"in":"a.b"}""", keys(2_000), down(5_000), down(5_010)),
             files.recent(since = 505_000),
         )
+    }
+
+    @Test
+    fun `what the model had in front of it comes along, as it was last in the same field`() {
+        files.append(listOf(field(10, 500_010), earlier(20, "elsewhere"), field(1_000, 501_000), keys(1_010), earlier(1_020, "old"), down(1_030), earlier(1_040, "new"), down(1_050), down(5_000)))
+        assertEquals(
+            listOf("""{"t":1000,"e":"field","wall":501000,"in":"a.b"}""", keys(1_010), earlier(1_040, "new"), down(5_000)),
+            files.recent(since = 505_000),
+        )
+        files.append(listOf(field(6_000, 506_000), down(7_000), down(9_000)))
+        assertEquals(listOf("""{"t":6000,"e":"field","wall":506000,"in":"a.b"}""", down(9_000)), files.recent(since = 508_000))
     }
 
     @Test

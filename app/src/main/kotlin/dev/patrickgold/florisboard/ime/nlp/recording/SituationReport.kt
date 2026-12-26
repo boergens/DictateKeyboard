@@ -101,7 +101,7 @@ object SituationReport {
             }
         }
         return listOf(
-            "README.txt" to "Only the last $MINUTES minutes of this:\n\n${TypingRecorder.ABOUT}",
+            "README.txt" to "Only the last $MINUTES minutes of this, and what the model had been told by then:\n\n${TypingRecorder.ABOUT}",
             "recent.jsonl" to recent.joinToString("\n", postfix = "\n"),
             "decision-log.txt" to DecisionLog.report(words),
             "info.json" to info.toString(),

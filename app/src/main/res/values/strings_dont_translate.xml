@@ -90,12 +90,12 @@
     <string name="typing_recording__save_message" translatable="false">The file has every word you typed in this time, private messages included, and is not encrypted. Keep it where only you get at it.</string>
     <string name="typing_recording__share" translatable="false">Share the last {minutes} minutes</string>
     <string name="typing_recording__share_confirm" translatable="false">Share</string>
-    <string name="typing_recording__share_message" translatable="false">The file has every word you typed in the last {minutes} minutes, private messages included, and some of the text that stood before them. It is not encrypted. Only share it with somebody who may read that.</string>
+    <string name="typing_recording__share_message" translatable="false">The file has every word you typed in the last {minutes} minutes, private messages included, some of the text that stood before them, and what the language model still had in view: up to 700 characters you wrote in the same app within the hour before. It is not encrypted. Only share it with somebody who may read that.</string>
     <string name="typing_recording__nothing_recent" translatable="false">Nothing was recorded in the last {minutes} minutes.</string>
     <string name="typing_recording__not_shared" translatable="false">It could not be shared: {problem}</string>
     <string name="typing_recording__delete" translatable="false">Delete everything</string>
     <string name="typing_recording__delete_message" translatable="false">This deletes the whole recording on this phone. It cannot be brought back.</string>
-    <string name="situation_report__about" translatable="false">Type “{word}” and a space to report what has just happened: the last {minutes} minutes of this recording, the last words of the decision log and your typing settings are sent, without asking again, to whoever built this app for you. Only they can open it.</string>
+    <string name="situation_report__about" translatable="false">Type “{word}” and a space to report what has just happened: the last {minutes} minutes of this recording, what the language model still had in view of your earlier messages in the same app, the last words of the decision log and your typing settings are sent, without asking again, to whoever built this app for you. Only they can open it.</string>
     <string name="situation_report__sent" translatable="false">Reported</string>
     <string name="situation_report__waiting" translatable="false">Not reported yet, it is tried again: {problem}</string>
     <string name="situation_report__failed" translatable="false">No report could be made: {problem}</string>
