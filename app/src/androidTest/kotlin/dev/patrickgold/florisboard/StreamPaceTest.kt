@@ -51,16 +51,16 @@ class StreamPaceTest {
 
     @Test
     fun keepsUp() = runBlocking {
-        // As with somebody who types: a phone that dozes lets its processor sleep, and single answers take seconds.
-        val screen = InstrumentationRegistry.getInstrumentation().startActivitySync(
-            Intent(context, TypingTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(TypingTestActivity.STAYS_ON, true),
-        )
         val file = File(context.filesDir, "pace.jsonl")
         assumeTrue("$file is not there", file.isFile)
         val lines = file.readLines()
         val head = JSONObject(lines.first())
         val setups = LanguageModels.setups(context, LanguageModelChoice.AUTOMATIC, LanguageModels.hint(""))
         assumeTrue("There is no model", setups.isNotEmpty())
+        // As with somebody who types: a phone that dozes lets its processor sleep, and single answers take seconds.
+        val screen = InstrumentationRegistry.getInstrumentation().startActivitySync(
+            Intent(context, TypingTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(TypingTestActivity.STAYS_ON, true),
+        )
         val started = SystemClock.elapsedRealtime()
         LanguageModelClient.attach(context, setups)
         while (!LanguageModelClient.isReady && SystemClock.elapsedRealtime() - started < 120_000) delay(200)
