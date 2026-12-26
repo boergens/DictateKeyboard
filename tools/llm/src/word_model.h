@@ -70,10 +70,14 @@ public:
     struct Presses {
         std::vector<std::array<float, 26>> letters;
         std::vector<char> isAgain;   // whether the press hit the same key as the one before it
+        std::vector<float> spaces;   // how likely it was meant for the space bar, 0 if that was hit; empty if there are no spaces
         float missed = -8, missedDouble = -6, extra = -9, doubled = -6, swapped = -7;
         float trust = 0.8f;          // how much of the model's own opinion counts
         // A capital nobody typed. The first one costs nothing, German wants them; "PARTY" is only ever the model's idea.
         float capital = 0, innerCapital = -5;
+        float split = -2;            // that there are two words where one was typed, on top of what the press says
+        float noSpace = -1e9f;       // a space that nobody pressed
+        float mark = 0;              // an apostrophe nobody typed
     };
 
     struct Decoded {
@@ -89,6 +93,11 @@ public:
     // While the word is still being typed ([isOver] false) it is what the presses may become: they only have to explain the
     // beginning of a word, and the rest of it is foretold.
     std::vector<Decoded> decode(const Presses & presses, int count, int beam = 12, int * runs = nullptr, bool isOver = true);
+
+    // The same for a stream of presses, whose words nobody has told apart: the space bar is a key like the others, to be hit
+    // and missed like them (Presses::spaces). It goes from press to press and keeps the [beam] best readings of each
+    // beginning, so that only what has come equally far is compared.
+    std::vector<Decoded> read(const Presses & presses, int count, int beam = 8, int * runs = nullptr);
 
     int contextLength() const;
 
