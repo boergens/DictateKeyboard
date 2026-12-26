@@ -309,7 +309,11 @@ internal class StreamReader(
         if (old.isEmpty() || at < 0) return false
         val behind = text.substring(at + min(head.length, HEAD / 2) + old.length)
         if (behind.length > BEHIND || behind.firstOrNull()?.isLetterOrDigit() == true) return false
-        return editor.replace(old + behind, new + behind)
+        val next = current()
+        if (!editor.replace(old + behind, new + behind)) return false
+        // What is being read behind it finds its place by the text in front, which is another one now.
+        if (next != null) editor.text?.takeIf { it.endsWith(next.shown) }?.let { next.head = it.removeSuffix(next.shown).takeLast(HEAD) }
+        return true
     }
 
     private fun ending(text: String, presses: List<Press>, words: List<Decoded>, of: Stream, context: String, shown: String = text) = LiveReader.Ending(

@@ -219,6 +219,19 @@ class StreamReaderTest {
     }
 
     @Test
+    fun `the last word on what stands before a comma does not end what is being read behind it`() = desk { desk ->
+        desk.type("use thw"); wait(200)
+        desk.reader.finish()
+        desk.page.text += ", "
+        // The answer comes while the next word is typed already, and changes the text in front of it.
+        desk.type("yo")
+        wait(65)
+        assertEquals("use the, yo", desk.page.text)
+        desk.type("uncan"); wait(300)
+        assertEquals("use the, you can", desk.page.text)
+    }
+
+    @Test
     fun `a number gets the letters in front of it back`() = desk { desk ->
         desk.type("my mixr"); wait(200)
         desk.reader.giveBack()

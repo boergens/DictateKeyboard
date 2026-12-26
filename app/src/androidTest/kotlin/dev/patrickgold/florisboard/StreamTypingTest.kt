@@ -1,5 +1,6 @@
 package dev.patrickgold.florisboard
 
+import android.view.inputmethod.InputMethodManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.patrickgold.florisboard.ime.nlp.llm.LanguageModelClient
 import dev.patrickgold.florisboard.ime.nlp.recording.TypingRecorder
@@ -13,7 +14,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,6 +26,8 @@ abstract class StreamTyping(model: String) : ModelTypingTest(readsLive = true, m
     fun readAlone() {
         startsOn = COVER_SCREEN
         instrumentation.runOnMainSync { activity.finish() }
+        // What other tests have written in this app is no conversation, and the small model is easily led astray.
+        runBlocking { TypingRecorder.delete(context) }
         openKeyboard()
         runBlocking { prefs.suggestion.readByModelAlone.set(true) }
         waitFor("the model to be ready") { LanguageModelClient.isReady && nlpManager.reading.isOn }
@@ -120,9 +122,15 @@ class StreamTypingTest : StreamTyping(STORIES) {
     /** Whoever looks at a recording wants to know what the model was given, and not only what it made of it. */
     @Test
     fun recordsWhatTheModelReads() {
-        runBlocking { TypingRecorder.delete(context); prefs.suggestion.recordTyping.set(true) }
+        runBlocking { prefs.suggestion.recordTyping.set(true) }
         try {
             waitFor("the recording to begin") { TypingRecorder.isOn }
+            // The recording tells the time by the fields that were opened, and this one was open before it began.
+            instrumentation.runOnMainSync { context.getSystemService(InputMethodManager::class.java).restartInput(activity.field) }
+            waitFor("the field to be recorded") {
+                tap(key('x'.code)); tap(key(KeyCode.DELETE))
+                runBlocking { TypingRecorder.recent(1) }.isNotEmpty()
+            }
             write("once upon a time")
             waitForText("once upon a time")
             // Sent off: the field is empty at once.
@@ -130,14 +138,12 @@ class StreamTypingTest : StreamTyping(STORIES) {
             waitFor("the keyboard to see that") { editorInstance.activeContent.textBeforeSelection.isEmpty() }
             write("there was a little girl named lily")
             waitForText("there was a little girl named lily")
-            val lines = runBlocking { TypingRecorder.recent(1) }
+            val lines = runBlocking { TypingRecorder.recent(5) }
             File(context.getExternalFilesDir(null), "recent.jsonl").writeText(lines.joinToString("\n", postfix = "\n"))
             val told = lines.map { Json.parseToJsonElement(it).jsonObject }.filter { it.getValue("e").jsonPrimitive.content in setOf("earlier", "ask") }
             fun JsonObject.says(name: String) = get(name)?.jsonPrimitive?.content
-            // The tests before this one have written something too, in the same app.
-            val earlier = told.mapNotNull { it.says("text")?.lowercase() }.single()
-            assertTrue(earlier, earlier.endsWith("once upon a time\n"))
-            val asks = told.filter { it.says("e") == "ask" }
+            assertEquals(listOf("", "once upon a time\n"), told.mapNotNull { it.says("text")?.lowercase() })
+            val asks = told.dropWhile { it.says("text").isNullOrEmpty() }.filter { it.says("e") == "ask" }
             assertEquals("", asks.first().says("context"))
             assertEquals("there was", asks.last().says("context")?.lowercase()?.take(9))
         } finally {
